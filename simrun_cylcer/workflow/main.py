@@ -75,14 +75,16 @@ def _get_rsync_cmd() -> str:
         return rsync
     raise RuntimeError("rsync not found. Install it or set RSYNC_BIN")
 
+def get_cylc_src_dir() -> Path:
+    return Path.home() / ".simrun/cylc-src"
 
 def _get_src_dir(workflow_name: str) -> Path:
-    return Path.home() / "simrun-cylcer" / workflow_name
+    return get_cylc_src_dir() / workflow_name
 
 
 def _get_lock_file(workflow_name: str) -> Path:
     """Get the lock file path for a workflow"""
-    lock_dir = Path.home() / "simrun-cylcer" / ".locks"
+    lock_dir = Path.home() / ".simrun/cylc-src" / ".locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
     return lock_dir / f"{workflow_name}.lock"
 
@@ -195,7 +197,7 @@ def _cylc_stop(workflow_name: str):
 
 
 def _cylc_clean(workflow_name: str):
-    _cylc_cmd(["clean", workflow_name, "-y"])
+    _cylc_cmd(["clean", workflow_name, "--yes"])
 
 
 def _cylc_validate(src_dir: str):
@@ -280,5 +282,5 @@ def trigger(workflow_name: str, task_id: str, payload: JSONDict, timeout: int = 
     with open(payload_path, "w") as f:
         f.write(payload_str)
 
-    _cylc_cmd(["vr", workflow_name, "-y"])
+    _cylc_cmd(["vr", workflow_name, "--yes"])
     _cylc_cmd(["ext-trigger", workflow_name, "trigger", task_id])
