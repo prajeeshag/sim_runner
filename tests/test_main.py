@@ -1,354 +1,261 @@
+import time
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, mock_open, call
 import pytest
 import typer
-from simrun_cylcer.main import (
-    app,
-    run_cmd,
-    get_rsync_cmd,
-    get_src_dir,
-    sync_src,
+import logging
+from simrun_cylcer.workflow.main import (
     install,
+    WorkflowError,
+    FLOW_CONTENT,
+    EVENT_HANDLER,
+    get_eventhandler_content,
+    uninstall,
+    _acquire_workflow_lock,
+    _release_workflow_lock,
+    with_workflow_lock,
+    trigger,
 )
-
-
-class TestRunCmd:
-    """Tests for run_cmd function"""
-
-    def test_run_cmd_success(self, mocker):
-        """Test successful command execution"""
-        mock_result = MagicMock()
-        mock_result.returncode = 0
-        mock_result.stderr = ""
-        mock_run = mocker.patch("subprocess.run", return_value=mock_result)
-
-        run_cmd(["echo", "hello"])
-
-        mock_run.assert_called_once_with(
-            ["echo", "hello"], text=True, capture_output=True
-        )
-
-    def test_run_cmd_failure(self, mocker):
-        """Test command execution failure raises Exit"""
-        mock_result = MagicMock()
-        mock_result.returncode = 1
-        mock_result.stderr = "Command failed"
-        mocker.patch("subprocess.run", return_value=mock_result)
-        mocker.patch("builtins.print")
-
-        with pytest.raises(typer.Exit) as exc_info:
-            run_cmd(["false"])
-
-        assert exc_info.value.exit_code == 1
-
-    def test_run_cmd_prints_stderr_on_failure(self, mocker):
-        """Test that stderr is printed when command fails"""
-        mock_result = MagicMock()
-        mock_result.returncode = 1
-        mock_result.stderr = "Error message"
-        mocker.patch("subprocess.run", return_value=mock_result)
-        mock_print = mocker.patch("builtins.print")
-
-        with pytest.raises(typer.Exit):
-            run_cmd(["false"])
-
-        mock_print.assert_called_once_with("Error message")
-
-
-class TestGetRsyncCmd:
-    """Tests for get_rsync_cmd function"""
-
-    def test_get_rsync_from_env_valid(self, mocker, tmp_path):
-        """Test getting rsync path from environment variable"""
-        rsync_path = tmp_path / "rsync"
-        rsync_path.touch()
-        mocker.patch.dict("os.environ", {"RSYNC_BIN": str(rsync_path)})
-
-        result = get_rsync_cmd()
-
-        assert result == str(rsync_path)
-
-    def test_get_rsync_from_env_invalid(self, mocker):
-        """Test error when RSYNC_BIN is set but invalid"""
-        mocker.patch.dict("os.environ", {"RSYNC_BIN": "/invalid/path/rsync"})
-
-        with pytest.raises(RuntimeError, match="RSYNC_BIN is set but not valid"):
-            get_rsync_cmd()
-
-    def test_get_rsync_from_which(self, mocker):
-        """Test getting rsync from system PATH"""
-        mocker.patch.dict("os.environ", {}, clear=True)
-        mocker.patch("shutil.which", return_value="/usr/bin/rsync")
-
-        result = get_rsync_cmd()
-
-        assert result == "/usr/bin/rsync"
-
-    def test_get_rsync_not_found(self, mocker):
-        """Test error when rsync is not found"""
-        mocker.patch.dict("os.environ", {}, clear=True)
-        mocker.patch("shutil.which", return_value=None)
-
-        with pytest.raises(RuntimeError, match="rsync not found"):
-            get_rsync_cmd()
-
-
-class TestGetSrcDir:
-    """Tests for get_src_dir function"""
-
-    def test_get_src_dir(self, mocker):
-        """Test that get_src_dir returns correct path"""
-        mock_home = Path("/home/testuser")
-        mocker.patch("pathlib.Path.home", return_value=mock_home)
-
-        result = get_src_dir("my_workflow")
-
-        assert result == mock_home / "simrun-cylcer" / "my_workflow"
-
-    def test_get_src_dir_different_workflow(self, mocker):
-        """Test with different workflow name"""
-        mock_home = Path("/home/testuser")
-        mocker.patch("pathlib.Path.home", return_value=mock_home)
-
-        result = get_src_dir("another_workflow")
-
-        assert result == mock_home / "simrun-cylcer" / "another_workflow"
-
-
-class TestSyncSrc:
-    """Tests for sync_src function"""
-
-    def test_sync_src_calls_rsync_correctly(self, mocker):
-        """Test that sync_src calls rsync with correct arguments"""
-        workflow_name = "test_workflow"
-
-        # Mock paths
-        mock_home = Path("/home/testuser")
-        mock_cwd = Path("/home/testuser/current")
-        src_dir = mock_home / "simrun-cylcer" / workflow_name
-
-        mocker.patch("pathlib.Path.home", return_value=mock_home)
-        mocker.patch("pathlib.Path.cwd", return_value=mock_cwd)
-
-        # Mock workflow.cylc exists
-        mock_workflow_path = MagicMock()
-        mock_workflow_path.exists.return_value = True
-        mocker.patch("simrun_cylcer.main.Path", return_value=mock_workflow_path)
-
-        # Mock other dependencies
-        mocker.patch("simrun_cylcer.main.get_rsync_cmd", return_value="/usr/bin/rsync")
-        mocker.patch("simrun_cylcer.main.get_src_dir", return_value=src_dir)
-        mock_run_cmd = mocker.patch("simrun_cylcer.main.run_cmd")
-        mocker.patch("shutil.copy")
-
-        # Mock file operations
-        m_open = mock_open()
-        mocker.patch("builtins.open", m_open)
-
-        # Execute
-        sync_src(workflow_name)
-
-        # Verify rsync was called
-        assert mock_run_cmd.called
-        rsync_call = mock_run_cmd.call_args_list[0][0][0]
-        assert rsync_call[0] == "/usr/bin/rsync"
-        assert "-av" in rsync_call
-        assert "--delete" in rsync_call
-
-    def test_sync_src_copies_workflow_file(self, mocker):
-        """Test that sync_src copies workflow.cylc to flow.cylc"""
-        workflow_name = "test_workflow"
-
-        mock_home = Path("/home/testuser")
-        src_dir = mock_home / "simrun-cylcer" / workflow_name
-
-        mocker.patch("pathlib.Path.home", return_value=mock_home)
-        mocker.patch("pathlib.Path.cwd", return_value=Path("/current"))
-
-        # Mock workflow.cylc exists
-        mock_workflow_path = MagicMock()
-        mock_workflow_path.exists.return_value = True
-        mocker.patch("simrun_cylcer.main.Path", return_value=mock_workflow_path)
-
-        mocker.patch("simrun_cylcer.main.get_rsync_cmd", return_value="rsync")
-        mocker.patch("simrun_cylcer.main.get_src_dir", return_value=src_dir)
-        mocker.patch("simrun_cylcer.main.run_cmd")
-
-        mock_copy = mocker.patch("shutil.copy")
-        m_open = mock_open()
-        mocker.patch("builtins.open", m_open)
-
-        # Execute
-        sync_src(workflow_name)
-
-        # Verify copy was called
-        assert mock_copy.called
-
-    def test_sync_src_appends_base_flow(self, mocker):
-        """Test that sync_src appends base flow to flow.cylc"""
-        workflow_name = "test_workflow"
-
-        mock_home = Path("/home/testuser")
-        src_dir = mock_home / "simrun-cylcer" / workflow_name
-
-        mocker.patch("pathlib.Path.home", return_value=mock_home)
-        mocker.patch("pathlib.Path.cwd", return_value=Path("/current"))
-
-        # Mock workflow.cylc exists
-        mock_workflow_path = MagicMock()
-        mock_workflow_path.exists.return_value = True
-        mocker.patch("simrun_cylcer.main.Path", return_value=mock_workflow_path)
-
-        mocker.patch("simrun_cylcer.main.get_rsync_cmd", return_value="rsync")
-        mocker.patch("simrun_cylcer.main.get_src_dir", return_value=src_dir)
-        mocker.patch("simrun_cylcer.main.run_cmd")
-        mocker.patch("shutil.copy")
-
-        # Mock file operations
-        m_open = mock_open(read_data="[runtime]\n")
-        mocker.patch("builtins.open", m_open)
-
-        # Execute
-        sync_src(workflow_name)
-
-        # Verify files were opened for appending
-        assert m_open.called
-        # Check that file was opened in append mode
-        open_calls = m_open.call_args_list
-        assert any("a" in str(call) for call in open_calls)
-
-    def test_sync_src_no_workflow_file(self, mocker):
-        """Test error when workflow.cylc doesn't exist"""
-        # Mock workflow.cylc does not exist
-        mock_workflow_path = MagicMock()
-        mock_workflow_path.exists.return_value = False
-        mock_workflow_path.__str__ = lambda self: "workflow.cylc"
-        mocker.patch("simrun_cylcer.main.Path", return_value=mock_workflow_path)
-
-        with pytest.raises(SystemError, match="workflow.cylc does not exist"):
-            sync_src("test_workflow")
+import multiprocessing
 
 
 class TestInstall:
     """Tests for install command"""
 
-    def test_install_success(self, mocker):
-        """Test successful workflow installation"""
-        workflow_name = "new_workflow"
-        src_dir = Path("/home/testuser/simrun-cylcer/new_workflow")
-
-        # Mock src_dir does not exist initially
-        mock_src_dir = MagicMock()
-        mock_src_dir.exists.return_value = False
-        mocker.patch("simrun_cylcer.main.get_src_dir", return_value=mock_src_dir)
-
-        mock_sync_src = mocker.patch("simrun_cylcer.main.sync_src")
-        mock_run_cmd = mocker.patch("simrun_cylcer.main.run_cmd")
-
-        # Execute
-        install(workflow_name)
-
-        # Verify
-        mock_sync_src.assert_called_once_with(workflow_name)
-        assert mock_run_cmd.call_count == 2
-
-        # Check cylc validate call
-        validate_call = mock_run_cmd.call_args_list[0][0][0]
-        assert validate_call[0] == "cylc"
-        assert validate_call[1] == "validate"
-
-        # Check cylc install call
-        install_call = mock_run_cmd.call_args_list[1][0][0]
-        assert install_call[0] == "cylc"
-        assert install_call[1] == "install"
-
-    def test_install_workflow_already_exists(self, mocker):
-        """Test error when workflow already exists"""
+    def test_install_fail_src_exist(self, mocker, input_dir, mock_home):
+        """Test that install fails when source directory already exists"""
         workflow_name = "existing_workflow"
-
-        # Mock src_dir already exists
-        mock_src_dir = MagicMock()
-        mock_src_dir.exists.return_value = True
-        mocker.patch("simrun_cylcer.main.get_src_dir", return_value=mock_src_dir)
-
-        with pytest.raises(RuntimeError, match=f"A workflow with the name {workflow_name} already exists"):
+        (mock_home / "simrun-cylcer" / workflow_name).mkdir(parents=True)
+        with pytest.raises(WorkflowError) as e:
             install(workflow_name)
+        assert (
+            str(e.value) == f"A workflow with the name {workflow_name} already exists"
+        )
 
-    def test_install_calls_sync_before_validate(self, mocker):
-        """Test that install calls sync_src before validation"""
-        workflow_name = "test_workflow"
+    def test_install_fail_workflow_file_not_exist(self, mocker, input_dir, mock_home):
+        """Test that install fails when workflow file does't exist"""
+        inputdir = input_dir
+        workflow = "test_workflow1"
+        with pytest.raises(
+            WorkflowError, match=f"workflow.cylc not found in {inputdir}"
+        ):
+            install(workflow, inputdir=inputdir)
 
-        mock_src_dir = MagicMock()
-        mock_src_dir.exists.return_value = False
-        mocker.patch("simrun_cylcer.main.get_src_dir", return_value=mock_src_dir)
+    def test_install_success(self, mocker, input_dir, mock_home):
+        """Test that install succeeds when workflow file is valid"""
+        workflow = "test_workflow1"
 
-        mock_sync_src = mocker.patch("simrun_cylcer.main.sync_src")
-        mock_run_cmd = mocker.patch("simrun_cylcer.main.run_cmd")
+        workflow_file = input_dir / "workflow.cylc"
+        user_content = """
+        [scheduling]
+        [[graph]]
+        P1 = start => end
+        """
+        workflow_file.write_text(user_content)
 
-        install(workflow_name)
+        etc_dir = input_dir / "etc"
+        etc_dir.mkdir(parents=True, exist_ok=True)
+        etc_file = etc_dir / "_test"
+        etc_file.write_text(user_content)
 
-        # Verify order: sync_src called before run_cmd
-        assert mock_sync_src.called
-        assert mock_run_cmd.called
-        assert mock_sync_src.call_count == 1
+        src_dir = mock_home / "simrun-cylcer" / workflow
 
-    def test_install_validate_fails(self, mocker):
-        """Test that install stops if validation fails"""
-        workflow_name = "invalid_workflow"
+        flow_file = src_dir / "flow.cylc"
+        # mock _run_cmd to avoid actually running cylc play
+        run_cmd = mocker.patch("simrun_cylcer.workflow.main._cylc_cmd")
 
-        mock_src_dir = MagicMock()
-        mock_src_dir.exists.return_value = False
-        mocker.patch("simrun_cylcer.main.get_src_dir", return_value=mock_src_dir)
+        install(workflow, inputdir=input_dir)
+        assert run_cmd.call_count == 3
+        assert run_cmd.call_args_list[0][0][0] == [
+            "validate",
+            f"{mock_home}/simrun-cylcer/{workflow}",
+        ]
+        assert run_cmd.call_args_list[1][0][0] == [
+            "install",
+            f"{mock_home}/simrun-cylcer/{workflow}",
+        ]
+        assert run_cmd.call_args_list[2][0][0] == ["play", workflow]
 
-        mock_sync_src = mocker.patch("simrun_cylcer.main.sync_src")
+        # assert content of flow_file contains user_content
+        assert flow_file.exists()
+        content = flow_file.read_text()
+        assert user_content in content
+        assert FLOW_CONTENT in content
 
-        # Make validate command fail
-        def run_cmd_side_effect(cmd):
-            if "validate" in cmd:
-                raise typer.Exit(code=1)
+        # assert content of src_dir/bin/evnthndlr.sh contains
+        envthndlr = src_dir / "bin" / EVENT_HANDLER
+        assert envthndlr.exists()
+        content = envthndlr.read_text()
+        assert content == get_eventhandler_content()
 
-        mock_run_cmd = mocker.patch("simrun_cylcer.main.run_cmd", side_effect=run_cmd_side_effect)
+        assert (src_dir / "workflow.cylc").exists()
 
-        with pytest.raises(typer.Exit) as exc_info:
-            install(workflow_name)
-
-        assert exc_info.value.exit_code == 1
-        mock_sync_src.assert_called_once()
-        # Verify only validate was called, not install
-        assert mock_run_cmd.call_count == 1
+        # assert etc dir exists
+        etc_src = src_dir / "etc"
+        assert etc_src.exists()
 
 
-class TestCLIIntegration:
-    """Integration tests for CLI"""
+class TestUnInstall:
+    """Tests for uninstall command"""
 
-    def test_cli_install_command_exists(self):
-        """Test that install command is registered"""
-        from typer.testing import CliRunner
+    def test_uninstall_success(self, mocker, input_dir, mock_home):
+        """Test that install succeeds when workflow file is valid"""
+        workflow = "test_workflow1"
+        src_dir = mock_home / "simrun-cylcer" / workflow
+        src_dir.mkdir(parents=True)
 
-        runner = CliRunner()
-        result = runner.invoke(app, ["--help"])
+        # mock _run_cmd to avoid actually running cylc play
+        cylc_cmd = mocker.patch("simrun_cylcer.workflow.main._cylc_cmd")
 
-        assert result.exit_code == 0
-        assert "install" in result.stdout
+        uninstall(workflow)
+        cylc_cmd.assert_called_once_with(["clean", workflow, "-y"])
+        assert not src_dir.exists()
 
-    def test_cli_install_command_help(self):
-        """Test install command help"""
-        from typer.testing import CliRunner
 
-        runner = CliRunner()
-        result = runner.invoke(app, ["install", "--help"])
+def test_lock_blocks_and_retries(tmp_path):
+    wf = "wf1"
+    fd1 = _acquire_workflow_lock(wf, timeout=1)
+    start = time.time()
+    with pytest.raises(TimeoutError):
+        _acquire_workflow_lock(wf, timeout=1)
+    elapsed = time.time() - start
+    assert elapsed >= 1  # ensures retry loop happened
+    _release_workflow_lock(fd1)
 
-        assert result.exit_code == 0
-        assert "Validate and Install a workflow" in result.stdout
-        assert "workflow-name" in result.stdout.lower() or "WORKFLOW_NAME" in result.stdout
 
-    def test_cli_install_requires_workflow_name(self):
-        """Test that install command requires workflow_name argument"""
-        from typer.testing import CliRunner
+def _try_lock(wf, q):
+    try:
+        fd = _acquire_workflow_lock(wf, timeout=1)
+        _release_workflow_lock(fd)
+        q.put("acquired")
+    except TimeoutError:
+        q.put("timeout")
 
-        runner = CliRunner()
-        result = runner.invoke(app, ["install"])
 
-        # Should fail without workflow name
-        assert result.exit_code != 0
+def test_lock_exclusive():
+    wf = "wf2"
+    q = multiprocessing.Queue()
+    fd = _acquire_workflow_lock(wf, timeout=1)
+    p = multiprocessing.Process(target=_try_lock, args=(wf, q))
+    p.start()
+    p.join()
+    result = q.get()
+    assert result == "timeout"
+    _release_workflow_lock(fd)
+
+
+def test_lock_release_allows_reacquire():
+    wf = "wf3"
+
+    fd = _acquire_workflow_lock(wf, timeout=1)
+    _release_workflow_lock(fd)
+
+    # Should succeed now
+    fd2 = _acquire_workflow_lock(wf, timeout=1)
+    _release_workflow_lock(fd2)
+
+
+def test_release_called_even_if_fd_zero(mocker):
+    wf = "wf4"
+
+    fake_fd = mocker.Mock()
+    fake_fd.closed = False
+    fake_fd.fileno.return_value = 0  # simulate fd=0
+
+    flock = mocker.patch("fcntl.flock")
+
+    _release_workflow_lock(fake_fd)
+
+    flock.assert_called_once()
+    fake_fd.close.assert_called_once()
+
+
+def test_decorator_releases_lock_on_error(mocker):
+    wf = "wf5"
+
+    acquire = mocker.patch("simrun_cylcer.workflow.main._acquire_workflow_lock")
+    release = mocker.patch("simrun_cylcer.workflow.main._release_workflow_lock")
+
+    acquire.return_value = object()
+
+    @with_workflow_lock()
+    def failing(wf):
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        failing(wf)
+
+    release.assert_called_once()
+
+
+def test_exception_chaining(mocker):
+    wf = "wf6"
+
+    mocker.patch(
+        "simrun_cylcer.workflow.main._acquire_workflow_lock",
+        side_effect=TimeoutError("timeout"),
+    )
+
+    @with_workflow_lock()
+    def func(wf):
+        pass
+
+    with pytest.raises(WorkflowError) as e:
+        func(wf)
+
+    assert isinstance(e.value.__cause__, TimeoutError)
+
+
+def _run_locked(func, wf, q):
+    start = time.time()
+    func(wf)
+    end = time.time()
+    q.put((start, end))
+
+
+@with_workflow_lock(timeout=5)
+def slow_func(workflow_name: str):
+    import time
+
+    time.sleep(1)
+
+
+def test_decorated_runs_sequentially(tmp_path):
+    wf = "wf_seq"
+    q = multiprocessing.Queue()
+
+    # start first process
+    p1 = multiprocessing.Process(target=_run_locked, args=(slow_func, wf, q))
+    p1.start()
+
+    time.sleep(0.02)  # ensure p1 acquires lock first
+
+    # start second process
+    p2 = multiprocessing.Process(target=_run_locked, args=(slow_func, wf, q))
+    p2.start()
+
+    p1.join()
+    p2.join()
+
+    (s1, e1) = q.get()
+    (s2, e2) = q.get()
+
+    # Sort by start time
+    (s1, e1), (s2, e2) = sorted([(s1, e1), (s2, e2)])
+
+    assert s2 < e1  # overlapped attempt
+    assert e2 > e1  # but actually executed after lock released
+
+    # Stronger assertion (optional)
+    assert e2 - s2 >= 1  # second actually waited + executed
+
+
+class TestTrigger:
+    def test_trigger_fail_workflow_directory_not_found(self):
+        with pytest.raises(WorkflowError):
+            trigger(
+                "non_existent_workflow",
+                "id",
+                {},
+            )

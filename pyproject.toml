@@ -20,7 +20,7 @@ dev = [
 package = true
 
 [project.scripts]
-simrun-cylcer = "simrun_cylcer.main:app"
+simrun-cylcer = "simrun_cylcer.workflow.cli:app"
 
 [build-system]
 requires = ["hatchling"]

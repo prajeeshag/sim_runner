@@ -1,0 +1,284 @@
+import hashlib
+import json
+import subprocess
+import shutil
+from pathlib import Path
+import os
+import fcntl
+import time
+import logging
+from functools import wraps
+from typing import TypeVar, ParamSpec, Callable
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+JSON = str | int | float | bool | None | dict[str, "JSON"] | list["JSON"]
+JSONDict = dict[str, JSON]
+
+EVENT_HANDLER = "event_handler.sh"
+
+FLOW_CONTENT = f"""
+[scheduler]
+    install = payloads/
+
+[scheduling]
+    cycling mode = integer
+    initial cycle point = 1
+    [[special tasks]]
+        external-trigger = start("trigger")
+
+[runtime]
+    [[root]]
+        [[[events]]]
+        handlers = "{EVENT_HANDLER} %(event)s %(workflow)s %(point)s %(name)s %(message)s"
+        handler events = submitted, submission retry, submission failed, started, retry, failed, succeeded, submission timeout, execution timeout
+
+    [[start]]
+        script = "echo starting job id: $CYLC_EXT_TRIGGER_ID"
+
+    [[end]]
+        script = "echo ending job id: $CYLC_EXT_TRIGGER_ID"
+"""
+
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
+logger = logging.getLogger(__name__)
+
+
+class WorkflowError(Exception):
+    pass
+
+
+def _run_cmd(cmd: list[str]) -> None:
+    try:
+        result = subprocess.run(cmd, text=True, capture_output=True, check=True)
+    except subprocess.CalledProcessError as e:
+        logger.error(f"Command failed: {e.stderr}")
+        cmd_str = " ".join(cmd)
+        raise WorkflowError(f"Command {cmd_str} failed: {e.stderr}")
+    if result.stdout:
+        logger.info(result.stdout.strip())
+
+
+def _get_rsync_cmd() -> str:
+    env_rsync = os.environ.get("RSYNC_BIN")
+    if env_rsync:
+        if Path(env_rsync).exists():
+            return env_rsync
+        raise RuntimeError(f"RSYNC_BIN is set but not valid: {env_rsync}")
+    rsync = shutil.which("rsync")
+    if rsync:
+        return rsync
+    raise RuntimeError("rsync not found. Install it or set RSYNC_BIN")
+
+
+def _get_src_dir(workflow_name: str) -> Path:
+    return Path.home() / "simrun-cylcer" / workflow_name
+
+
+def _get_lock_file(workflow_name: str) -> Path:
+    """Get the lock file path for a workflow"""
+    lock_dir = Path.home() / "simrun-cylcer" / ".locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    return lock_dir / f"{workflow_name}.lock"
+
+
+def _acquire_workflow_lock(workflow_name: str, timeout: int = 30):
+    """
+    Acquire an exclusive lock for a workflow.
+    Returns a file handle that should be closed when done.
+    Raises TimeoutError if lock cannot be acquired within timeout.
+    """
+    lock_file = _get_lock_file(workflow_name)
+    lock_fd = open(lock_file, "w")
+
+    start_time = time.time()
+    while True:
+        try:
+            # Try to acquire an exclusive lock (non-blocking)
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock_fd
+        except IOError:
+            # Lock is held by another process
+            if time.time() - start_time > timeout:
+                lock_fd.close()
+                raise TimeoutError(
+                    f"Could not acquire lock for workflow '{workflow_name}' within {timeout} seconds. "
+                    "Another operation may be in progress."
+                )
+            # Wait a bit before retrying
+            time.sleep(0.1)
+
+
+def _release_workflow_lock(lock_fd):
+    """Release the workflow lock"""
+    if lock_fd and not lock_fd.closed:
+        fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+        lock_fd.close()
+
+
+def with_workflow_lock(timeout: int = 30) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """
+    Decorator that adds workflow locking to a command function.
+    The decorated function must have 'workflow_name' as its first parameter.
+    Args:
+        timeout: Lock timeout in seconds (default: 30)
+
+    Usage:
+        @with_workflow_lock(timeout=60)
+        def my_command(workflow_name: str, other_args...):
+            # Command implementation
+            pass
+    """
+
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+        @wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            workflow_name = args[0] if args else kwargs["workflow_name"]
+            # Get timeout from kwargs if provided, otherwise use decorator default
+            lock_timeout = kwargs.pop("timeout", timeout)
+            lock_fd = None
+            try:
+                # Acquire lock for this workflow
+                lock_fd = _acquire_workflow_lock(workflow_name, lock_timeout) # type: ignore
+                logger.info(f"Lock acquired for workflow: {workflow_name}")
+                # Call the original function
+                result = func(*args, **kwargs)
+                return result
+            except TimeoutError as e:
+                logger.error(f"Lock acquisition failed: {e}")
+                raise WorkflowError(f"Lock acquisition failed: {e}") from e
+            finally:
+                # Always release the lock
+                if lock_fd is not None:
+                    _release_workflow_lock(lock_fd)
+                    logger.info(f"Lock released for workflow: {workflow_name}")
+
+        return wrapper
+
+    return decorator
+
+
+def _rm_src(workflow_name: str):
+    src_dir = _get_src_dir(workflow_name)
+    if src_dir.exists():
+        shutil.rmtree(src_dir)
+
+
+def _run_rsync(src_dir: Path):
+    _run_cmd([_get_rsync_cmd(), "-av", "--delete", str(Path.cwd()), str(src_dir)])
+
+
+def get_eventhandler_content() -> str:
+    with open(Path(__file__).parent / "eventhandler.sh", "r") as f:
+        return f.read()
+
+
+def _cylc_cmd(cmd: list[str]) -> None:
+    _run_cmd(["cylc", *cmd])
+
+
+def _cylc_play(workflow_name: str):
+    _cylc_cmd(["play", workflow_name])
+
+
+def _cylc_install(src_dir: str):
+    _cylc_cmd(["install", str(src_dir)])
+
+
+def _cylc_stop(workflow_name: str):
+    _cylc_cmd(["stop", workflow_name])
+
+
+def _cylc_clean(workflow_name: str):
+    _cylc_cmd(["clean", workflow_name, "-y"])
+
+
+def _cylc_validate(src_dir: str):
+    _cylc_cmd(["validate", str(src_dir)])
+
+
+def _sync_src(workflow_name: str, inputdir: Path):
+    workflow_file = inputdir / "workflow.cylc"
+    if not workflow_file.exists():
+        msg = f"workflow.cylc not found in {inputdir}"
+        logger.error(msg)
+        raise WorkflowError(msg)
+
+    src_dir = _get_src_dir(workflow_name)
+
+    _run_cmd([_get_rsync_cmd(), "-av", "--delete", f"{inputdir}/", f"{src_dir}/"])
+
+    shutil.copy(src_dir / "workflow.cylc", src_dir / "flow.cylc")
+    with open(src_dir / "flow.cylc", "a") as f:
+        f.write(FLOW_CONTENT)
+
+    evnthndlr_content = get_eventhandler_content()
+    evnthndlr_script = src_dir / "bin" / EVENT_HANDLER
+    evnthndlr_script.parent.mkdir(parents=True, exist_ok=True)
+    with open(evnthndlr_script, "w") as f:
+        f.write(evnthndlr_content)
+
+
+@with_workflow_lock()
+def install(workflow_name: str, inputdir: Path = Path("."), timeout: int = 30):
+    """Install a workflow"""
+
+    src_dir = _get_src_dir(workflow_name)
+
+    if src_dir.exists():
+        logger.error(f"A workflow with the name {workflow_name} already exists")
+        raise WorkflowError(f"A workflow with the name {workflow_name} already exists")
+
+    _sync_src(workflow_name, inputdir)
+
+    try:
+        _cylc_validate(str(src_dir))
+        _cylc_install(str(src_dir))
+    except WorkflowError:
+        _rm_src(workflow_name)
+        raise
+
+    try:
+        _cylc_play(workflow_name)
+    except WorkflowError:
+        _rm_src(workflow_name)
+        _cylc_clean(workflow_name)
+        raise
+
+
+@with_workflow_lock()
+def uninstall(workflow_name: str, timeout: int = 30):
+    """Clean a workflow with synchronized access"""
+    _cylc_clean(workflow_name)
+    _rm_src(workflow_name)
+
+
+@with_workflow_lock()
+def trigger(workflow_name: str, task_id: str, payload: JSONDict, timeout: int = 30):
+    """
+    Trigger a task with synchronized access per workflow.
+    """
+    src_dir = _get_src_dir(workflow_name)
+    payload_dir = src_dir / "payloads"
+
+    # TODO: Validate of payload
+
+    try:
+        payload_dir.mkdir(exist_ok=True)
+    except FileNotFoundError:
+        logger.error(f"Workflow directory not found: {src_dir}")
+        raise WorkflowError(f"Workflow directory not found: {src_dir}")
+
+    payload_str = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    payload_path = payload_dir / f"{task_id}.json"
+
+    with open(payload_path, "w") as f:
+        f.write(payload_str)
+
+    _cylc_cmd(["vr", workflow_name, "-y"])
+    _cylc_cmd(["ext-trigger", workflow_name, "trigger", task_id])
