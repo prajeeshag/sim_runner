@@ -2,7 +2,7 @@ import time
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, mock_open, call
-import pytest
+import pytest # type: ignore
 import typer
 import logging
 from simrun.workflow.main import (
@@ -19,8 +19,8 @@ from simrun.workflow.main import (
 import multiprocessing
 
 
-def get_cylc_cmd(mocker):
-    return mocker.patch("simrun.workflow.main._cylc_cmd")
+def get_cylc_cmd(mocker, side_effect=None):
+    return mocker.patch("simrun.workflow.main._cylc_cmd", side_effect=side_effect)
 
 
 class TestInstall:
@@ -48,17 +48,80 @@ class TestInstall:
     def test_install_fail_cylc_validate_fails(self, mocker, input_dir, mock_home):
         """Test that install fails when cylc validate fails"""
         inputdir = input_dir
+        (input_dir / "workflow.cylc").write_text("")
         workflow = "workflow1"
-        cylc_cmd = get_cylc_cmd(mocker)
+
+        src_dir = get_cylc_src_dir() / workflow
+        msg_dir = get_cylc_src_dir() / get_messenger_workflow_name(workflow)
 
         def side_effect(arg):
             if arg[0] == "validate":
-                raise ValueError("boom")
+                raise WorkflowError("boom")
 
-        with pytest.raises(
-            WorkflowError, match=f"workflow.cylc not found in {inputdir}"
-        ):
+        cylc_cmd = get_cylc_cmd(mocker, side_effect=side_effect)
+
+        with pytest.raises(WorkflowError, match=f"boom"):
             install(workflow, inputdir=inputdir)
+
+        cylc_cmd.assert_called_once_with(["validate", str(src_dir)])
+        assert not src_dir.exists()
+        assert not msg_dir.exists()
+
+    def test_install_fail_cylc_install_fails(self, mocker, input_dir, mock_home):
+        """Test that install fails when cylc validate fails"""
+        inputdir = input_dir
+        (input_dir / "workflow.cylc").write_text("")
+        workflow = "workflow1"
+
+        src_dir = get_cylc_src_dir() / workflow
+        msg_dir = get_cylc_src_dir() / get_messenger_workflow_name(workflow)
+
+        def side_effect(arg):
+            if arg[0] == "install":
+                raise WorkflowError("boom")
+
+        cylc_cmd = get_cylc_cmd(mocker, side_effect=side_effect)
+
+        with pytest.raises(WorkflowError, match=f"boom"):
+            install(workflow, inputdir=inputdir)
+
+        assert cylc_cmd.call_count == 3
+        assert cylc_cmd.call_args_list[0][0][0] == ["validate", str(src_dir)]
+        assert cylc_cmd.call_args_list[1][0][0] == ["validate", str(msg_dir)]
+        assert cylc_cmd.call_args_list[2][0][0] == ["install", str(src_dir)]
+        assert not src_dir.exists()
+        assert not msg_dir.exists()
+
+    def test_install_fail_cylc_play_fails(self, mocker, input_dir, mock_home):
+        """Test that install fails when cylc validate fails"""
+        inputdir = input_dir
+        (input_dir / "workflow.cylc").write_text("")
+        workflow = "workflow1"
+
+        src_dir = get_cylc_src_dir() / workflow
+        msg_dir = get_cylc_src_dir() / get_messenger_workflow_name(workflow)
+
+        def side_effect(arg):
+            if arg[0] == "play":
+                raise WorkflowError("boom")
+
+        cylc_cmd = get_cylc_cmd(mocker, side_effect=side_effect)
+
+        with pytest.raises(WorkflowError, match=f"boom"):
+            install(workflow, inputdir=inputdir)
+
+        assert cylc_cmd.call_count == 7
+        assert cylc_cmd.call_args_list[0][0][0] == ["validate", str(src_dir)]
+        assert cylc_cmd.call_args_list[1][0][0] == ["validate", str(msg_dir)]
+        assert cylc_cmd.call_args_list[2][0][0] == ["install", str(src_dir)]
+        assert cylc_cmd.call_args_list[3][0][0] == ["install", str(msg_dir)]
+        assert cylc_cmd.call_args_list[4][0][0] == ["play", workflow]
+        assert cylc_cmd.call_args_list[5][0][0] == ["clean", workflow, "--yes"]
+        assert cylc_cmd.call_args_list[6][0][0] == ["clean", get_messenger_workflow_name(workflow), "--yes"]
+
+        assert not src_dir.exists()
+        assert not msg_dir.exists()
+
 
     def test_install_success(self, mocker, input_dir, mock_home):
         """Test that install succeeds when workflow file is valid"""
