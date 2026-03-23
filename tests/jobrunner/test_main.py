@@ -34,7 +34,7 @@ class TestInstall:
         workflow_name = "existing_workflow"
         get_src_dir(workflow_name).mkdir(parents=True)
         with pytest.raises(WorkflowError) as e:
-            install(workflow_name)
+            install(workflow_name,Path("."),'','')
         assert (
             str(e.value) == f"A workflow with the name {workflow_name} already exists"
         )
@@ -46,7 +46,7 @@ class TestInstall:
         with pytest.raises(
             WorkflowError, match=f"workflow.cylc not found in {inputdir}"
         ):
-            install(workflow, inputdir=inputdir)
+            install(workflow, inputdir, '','')
 
     def test_install_fail_rsync_not_found(self, mocker, input_dir, mock_home):
         """Test that install fails when rsync is not found"""
@@ -58,7 +58,7 @@ class TestInstall:
         with pytest.raises(
             WorkflowError, match=f"rsync not found. Install it or set RSYNC_BIN"
         ):
-            install(workflow, inputdir=inputdir)
+            install(workflow, inputdir, '','')
 
     def test_install_fail_RSYNC_BIN_invalid(self, mocker, input_dir, mock_home):
         """Test that install fails when RSYNC_BIN is invalid"""
@@ -71,7 +71,7 @@ class TestInstall:
         with pytest.raises(
             WorkflowError, match=f"RSYNC_BIN is set but not valid: /invalid/path/rsync"
         ):
-            install(workflow, inputdir=inputdir)
+            install(workflow, inputdir, '','')
 
     def test_install_fail_cylc_validate_fails(self, mocker, input_dir, mock_home):
         """Test that install fails when cylc validate fails"""
@@ -89,7 +89,7 @@ class TestInstall:
         cylc_cmd = get_cylc_cmd(mocker, side_effect=side_effect)
 
         with pytest.raises(WorkflowError, match=f"boom"):
-            install(workflow, inputdir=inputdir)
+            install(workflow, inputdir, '','')
 
         cylc_cmd.assert_called_once_with(["validate", str(src_dir)])
         assert not src_dir.exists()
@@ -111,46 +111,12 @@ class TestInstall:
         cylc_cmd = get_cylc_cmd(mocker, side_effect=side_effect)
 
         with pytest.raises(WorkflowError, match=f"boom"):
-            install(workflow, inputdir=inputdir)
+            install(workflow, inputdir,'','')
 
         assert cylc_cmd.call_count == 3
         assert cylc_cmd.call_args_list[0][0][0] == ["validate", str(src_dir)]
         assert cylc_cmd.call_args_list[1][0][0] == ["validate", str(msg_dir)]
         assert cylc_cmd.call_args_list[2][0][0] == ["install", str(src_dir)]
-        assert not src_dir.exists()
-        assert not msg_dir.exists()
-
-    def test_install_fail_cylc_play_fails(self, mocker, input_dir, mock_home):
-        """Test that install fails when cylc validate fails"""
-        inputdir = input_dir
-        (input_dir / "workflow.cylc").write_text("")
-        workflow = "workflow1"
-
-        src_dir = get_src_dir(workflow)
-        msg_dir = get_src_dir(get_messenger_workflow_name(workflow))
-
-        def side_effect(arg):
-            if arg[0] == "play":
-                raise WorkflowError("boom")
-
-        cylc_cmd = get_cylc_cmd(mocker, side_effect=side_effect)
-
-        with pytest.raises(WorkflowError, match=f"boom"):
-            install(workflow, inputdir=inputdir)
-
-        assert cylc_cmd.call_count == 7
-        assert cylc_cmd.call_args_list[0][0][0] == ["validate", str(src_dir)]
-        assert cylc_cmd.call_args_list[1][0][0] == ["validate", str(msg_dir)]
-        assert cylc_cmd.call_args_list[2][0][0] == ["install", str(src_dir)]
-        assert cylc_cmd.call_args_list[3][0][0] == ["install", str(msg_dir)]
-        assert cylc_cmd.call_args_list[4][0][0] == ["play", workflow]
-        assert cylc_cmd.call_args_list[5][0][0] == ["clean", workflow, "--yes"]
-        assert cylc_cmd.call_args_list[6][0][0] == [
-            "clean",
-            get_messenger_workflow_name(workflow),
-            "--yes",
-        ]
-
         assert not src_dir.exists()
         assert not msg_dir.exists()
 
@@ -185,7 +151,7 @@ class TestInstall:
         main_src_dir = mock_home / ".simrun/cylc-src" / workflow
         messenger_src_dir = mock_home / ".simrun/cylc-src" / messenger_workflow
 
-        install(workflow, inputdir=input_dir)
+        install(workflow, input_dir, '','')
 
         assert (main_src_dir / "flow.cylc").exists()
         assert (messenger_src_dir / "flow.cylc").exists()
@@ -202,7 +168,7 @@ class TestInstall:
         assert (main_src_dir / "workflow.cylc").exists()
         assert (main_src_dir / "etc").exists()
 
-        assert cylc_cmd.call_count == 6
+        assert cylc_cmd.call_count == 4
 
         assert cylc_cmd.call_args_list[0][0][0] == [
             "validate",
@@ -224,9 +190,6 @@ class TestInstall:
             f"{mock_home}/.simrun/cylc-src/{messenger_workflow}",
         ]
 
-        assert cylc_cmd.call_args_list[4][0][0] == ["play", workflow]
-
-        assert cylc_cmd.call_args_list[5][0][0] == ["play", messenger_workflow]
 
 
 class TestUnInstall:
@@ -424,7 +387,7 @@ class TestTrigger:
 
 def test_get_main_flow_content():
     content = get_main_flow_content()
-    assert "message_workflow_id=${CYLC_WORKFLOW_ID}_messenger" in content
+    assert "message_workflow_id=${CYLC_WORKFLOW_NAME}_messenger" in content
 
 
 def test_get_message_flow_content():
