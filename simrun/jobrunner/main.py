@@ -10,7 +10,7 @@ import logging
 from functools import wraps
 from typing import TypeVar, ParamSpec, Callable
 from importlib.resources import files
-
+from jinja2 import Template
 
 
 P = ParamSpec("P")
@@ -54,14 +54,13 @@ def _get_rsync_cmd() -> str:
         return rsync
     raise WorkflowError("rsync not found. Install it or set RSYNC_BIN")
 
-def get_cylc_src_dir() -> Path:
-    return Path.home() / ".simrun/cylc-src"
+
+def get_src_dir(workflow_name: str) -> Path:
+    return Path.home() / ".simrun/cylc-src" / workflow_name
+
 
 def get_messenger_workflow_name(workflow_name: str) -> str:
     return f"{workflow_name}_messenger"
-
-def _get_src_dir(workflow_name: str) -> Path:
-    return get_cylc_src_dir() / workflow_name
 
 
 def _get_lock_file(workflow_name: str) -> Path:
@@ -128,7 +127,7 @@ def with_workflow_lock(timeout: int = 30) -> Callable[[Callable[P, R]], Callable
             lock_fd = None
             try:
                 # Acquire lock for this workflow
-                lock_fd = _acquire_workflow_lock(workflow_name, lock_timeout) # type: ignore
+                lock_fd = _acquire_workflow_lock(workflow_name, lock_timeout)  # type: ignore
                 logger.info(f"Lock acquired for workflow: {workflow_name}")
                 # Call the original function
                 result = func(*args, **kwargs)
@@ -148,8 +147,8 @@ def with_workflow_lock(timeout: int = 30) -> Callable[[Callable[P, R]], Callable
 
 
 def _rm_src(workflow_name: str):
-    src_dir = _get_src_dir(workflow_name)
-    msg_dir = _get_src_dir(get_messenger_workflow_name(workflow_name))
+    src_dir = get_src_dir(workflow_name)
+    msg_dir = get_src_dir(get_messenger_workflow_name(workflow_name))
     if src_dir.exists():
         shutil.rmtree(src_dir)
     if msg_dir.exists():
@@ -164,9 +163,11 @@ def get_main_flow_content() -> str:
     path = files("simrun.data").joinpath("main_flow.cylc")
     return path.read_text()
 
+
 def get_message_flow_content() -> str:
     path = files("simrun.data").joinpath("message_flow.cylc")
     return path.read_text()
+
 
 def _cylc_cmd(cmd: list[str]) -> None:
     _run_cmd(["cylc", *cmd])
@@ -192,16 +193,15 @@ def _cylc_validate(src_dir: str):
     _cylc_cmd(["validate", str(src_dir)])
 
 
-def _sync_src(workflow_name: str, inputdir: Path):
+def _sync_src(workflow_name: str, inputdir: Path, job_status_url: str, token: str):
     workflow_file = inputdir / "workflow.cylc"
     if not workflow_file.exists():
         msg = f"workflow.cylc not found in {inputdir}"
         logger.error(msg)
         raise WorkflowError(msg)
 
-    src_dir = _get_src_dir(workflow_name)
-    messenger_dir = _get_src_dir(get_messenger_workflow_name(workflow_name))
-
+    src_dir = get_src_dir(workflow_name)
+    messenger_dir = get_src_dir(get_messenger_workflow_name(workflow_name))
 
     _run_cmd([_get_rsync_cmd(), "-av", "--delete", f"{inputdir}/", f"{src_dir}/"])
 
@@ -210,26 +210,33 @@ def _sync_src(workflow_name: str, inputdir: Path):
     with open(src_dir / "flow.cylc", "a") as f:
         f.write(flow_content)
 
-    message_flow_content = get_message_flow_content()
+    rendered = Template(get_message_flow_content()).render(
+        job_status_url=job_status_url, token=token
+    )
+    output_path = messenger_dir / "flow.cylc"
     messenger_dir.mkdir()
-    with open(messenger_dir / "flow.cylc", "a") as f:
-        f.write(message_flow_content)
-
+    output_path.write_text(rendered)
 
 
 @with_workflow_lock()
-def install(workflow_name: str, inputdir: Path = Path("."), timeout: int = 30):
+def install(
+    workflow_name: str,
+    inputdir: Path,
+    job_status_url: str,
+    token: str,
+    timeout: int = 30,
+):
     """Install a workflow"""
 
-    src_dir = _get_src_dir(workflow_name)
+    src_dir = get_src_dir(workflow_name)
     messenger_name = get_messenger_workflow_name(workflow_name)
-    msg_dir = _get_src_dir(messenger_name)
+    msg_dir = get_src_dir(messenger_name)
 
     if src_dir.exists() or msg_dir.exists():
         logger.error(f"A workflow with the name {workflow_name} already exists")
         raise WorkflowError(f"A workflow with the name {workflow_name} already exists")
 
-    _sync_src(workflow_name, inputdir)
+    _sync_src(workflow_name, inputdir, job_status_url, token)
 
     try:
         _cylc_validate(str(src_dir))
@@ -240,15 +247,23 @@ def install(workflow_name: str, inputdir: Path = Path("."), timeout: int = 30):
         _rm_src(workflow_name)
         raise
 
+
+@with_workflow_lock()
+def play(workflow_name: str, timeout: int = 30):
+    messenger_name = get_messenger_workflow_name(workflow_name)
+    _cylc_play(workflow_name)
     try:
-        _cylc_play(workflow_name)
         _cylc_play(messenger_name)
-    except WorkflowError:
-        _rm_src(workflow_name)
-        _rm_src(messenger_name)
-        _cylc_clean(workflow_name)
-        _cylc_clean(messenger_name)
+    except Exception:
+        _cylc_stop(workflow_name)
         raise
+
+
+@with_workflow_lock()
+def stop(workflow_name: str, timeout: int = 30):
+    messenger_name = get_messenger_workflow_name(workflow_name)
+    _cylc_stop(workflow_name)
+    _cylc_stop(messenger_name)
 
 
 @with_workflow_lock()
@@ -264,7 +279,7 @@ def trigger(workflow_name: str, task_id: str, payload: JSONDict, timeout: int = 
     """
     Trigger a task with synchronized access per workflow.
     """
-    src_dir = _get_src_dir(workflow_name)
+    src_dir = get_src_dir(workflow_name)
 
     payload_dir = src_dir / "payloads"
 

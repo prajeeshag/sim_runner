@@ -7,24 +7,23 @@
     [[special tasks]]
         external-trigger = start("trigger")
 
-    [[graph]]
-        P1 = send_message?
-
 [runtime]
     [[root]]
-        platform = {{platform}}
         [[[events]]]
         handlers = """
-            message_workflow_id=${CYLC_WORKFLOW_ID}_messenger
+            message_workflow_id=${CYLC_WORKFLOW_NAME}_messenger
             read -r TRIGGER_ID < $CYLC_WORKFLOW_SHARE_DIR/%(point)s/TRIGGER_ID
+            outdir=$CYLC_WORKFLOW_SHARE_DIR/%(id)s
+            mkdir -p $outdir
+            outfile=$outdir/%(event)s
             JSON=$(jq -c -n \
-              --arg trigger_id "$TRIGGER_ID" \
-              --arg event "%(event)s" \
-              --arg name "%(name)s" \
-              --arg message "%(message)s" \
-              --arg submit_time "%(submit_time)s" \
-              --arg start_time "%(start_time)s" \
-              --arg finish_time "%(finish_time)s" \
+              --arg trigger_id $TRIGGER_ID \
+              --arg event %(event)s \
+              --arg name %(name)s \
+              --arg message %(message)s \
+              --arg submit_time %(submit_time)s \
+              --arg start_time %(start_time)s \
+              --arg finish_time %(finish_time)s \
               '{event: $event,
                 job_id: $trigger_id,
                 task: $name,
@@ -34,7 +33,8 @@
                 finish_time: $finish_time
                }'
             )
-            cylc ext-trigger $message_workflow_id trigger "$JSON"
+            echo $JSON > $outfile
+            cylc ext-trigger $message_workflow_id trigger $outfile
         """
         handler events = submitted, submission retry, submission failed, started, retry, failed, succeeded, submission timeout, execution timeout
 

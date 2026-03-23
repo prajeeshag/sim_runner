@@ -25,7 +25,7 @@ dev = [
 package = true
 
 [project.scripts]
-simrun = "simrun.workflow.cli:app"
+simrun = "simrun.jobrunner.cli:app"
 
 [tool.pdm.build]
 excludes = ["tests", "examples"]

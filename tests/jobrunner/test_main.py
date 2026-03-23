@@ -2,10 +2,10 @@ import time
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, mock_open, call
-import pytest # type: ignore
+import pytest
 import typer
 import logging
-from simrun.workflow.main import (
+from simrun.jobrunner.main import (
     install,
     WorkflowError,
     EVENT_HANDLER,
@@ -14,13 +14,16 @@ from simrun.workflow.main import (
     _release_workflow_lock,
     with_workflow_lock,
     trigger,
-    get_cylc_src_dir, get_messenger_workflow_name,
+    get_src_dir,
+    get_messenger_workflow_name,
+    get_main_flow_content,
+    get_message_flow_content,
 )
 import multiprocessing
 
 
 def get_cylc_cmd(mocker, side_effect=None):
-    return mocker.patch("simrun.workflow.main._cylc_cmd", side_effect=side_effect)
+    return mocker.patch("simrun.jobrunner.main._cylc_cmd", side_effect=side_effect)
 
 
 class TestInstall:
@@ -29,7 +32,7 @@ class TestInstall:
     def test_install_fail_src_exist(self, mocker, input_dir, mock_home):
         """Test that install fails when source directory already exists"""
         workflow_name = "existing_workflow"
-        (get_cylc_src_dir() / workflow_name).mkdir(parents=True)
+        get_src_dir(workflow_name).mkdir(parents=True)
         with pytest.raises(WorkflowError) as e:
             install(workflow_name)
         assert (
@@ -70,15 +73,14 @@ class TestInstall:
         ):
             install(workflow, inputdir=inputdir)
 
-
     def test_install_fail_cylc_validate_fails(self, mocker, input_dir, mock_home):
         """Test that install fails when cylc validate fails"""
         inputdir = input_dir
         (input_dir / "workflow.cylc").write_text("")
         workflow = "workflow1"
 
-        src_dir = get_cylc_src_dir() / workflow
-        msg_dir = get_cylc_src_dir() / get_messenger_workflow_name(workflow)
+        src_dir = get_src_dir(workflow)
+        msg_dir = get_src_dir(get_messenger_workflow_name(workflow))
 
         def side_effect(arg):
             if arg[0] == "validate":
@@ -99,8 +101,8 @@ class TestInstall:
         (input_dir / "workflow.cylc").write_text("")
         workflow = "workflow1"
 
-        src_dir = get_cylc_src_dir() / workflow
-        msg_dir = get_cylc_src_dir() / get_messenger_workflow_name(workflow)
+        src_dir = get_src_dir(workflow)
+        msg_dir = get_src_dir(get_messenger_workflow_name(workflow))
 
         def side_effect(arg):
             if arg[0] == "install":
@@ -124,8 +126,8 @@ class TestInstall:
         (input_dir / "workflow.cylc").write_text("")
         workflow = "workflow1"
 
-        src_dir = get_cylc_src_dir() / workflow
-        msg_dir = get_cylc_src_dir() / get_messenger_workflow_name(workflow)
+        src_dir = get_src_dir(workflow)
+        msg_dir = get_src_dir(get_messenger_workflow_name(workflow))
 
         def side_effect(arg):
             if arg[0] == "play":
@@ -143,11 +145,14 @@ class TestInstall:
         assert cylc_cmd.call_args_list[3][0][0] == ["install", str(msg_dir)]
         assert cylc_cmd.call_args_list[4][0][0] == ["play", workflow]
         assert cylc_cmd.call_args_list[5][0][0] == ["clean", workflow, "--yes"]
-        assert cylc_cmd.call_args_list[6][0][0] == ["clean", get_messenger_workflow_name(workflow), "--yes"]
+        assert cylc_cmd.call_args_list[6][0][0] == [
+            "clean",
+            get_messenger_workflow_name(workflow),
+            "--yes",
+        ]
 
         assert not src_dir.exists()
         assert not msg_dir.exists()
-
 
     def test_install_success(self, mocker, input_dir, mock_home):
         """Test that install succeeds when workflow file is valid"""
@@ -158,10 +163,10 @@ class TestInstall:
 
         cylc_cmd = get_cylc_cmd(mocker)
         mock_get_main_flow_content = mocker.patch(
-            "simrun.workflow.main.get_main_flow_content"
+            "simrun.jobrunner.main.get_main_flow_content"
         )
         mock_get_message_flow_content = mocker.patch(
-            "simrun.workflow.main.get_message_flow_content"
+            "simrun.jobrunner.main.get_message_flow_content"
         )
         main_flow_content = "main flow content"
         message_flow_content = "message flow content"
@@ -231,8 +236,8 @@ class TestUnInstall:
         """Test that install succeeds when workflow file is valid"""
         workflow = "workflow1"
         messenger = get_messenger_workflow_name(workflow)
-        src_dir = get_cylc_src_dir() / workflow
-        msg_dir = get_cylc_src_dir() / messenger
+        src_dir = get_src_dir(workflow)
+        msg_dir = get_src_dir(messenger)
         src_dir.mkdir(parents=True)
         msg_dir.mkdir(parents=True)
 
@@ -309,8 +314,8 @@ def test_release_called_even_if_fd_zero(mocker):
 def test_decorator_releases_lock_on_error(mocker):
     wf = "wf5"
 
-    acquire = mocker.patch("simrun.workflow.main._acquire_workflow_lock")
-    release = mocker.patch("simrun.workflow.main._release_workflow_lock")
+    acquire = mocker.patch("simrun.jobrunner.main._acquire_workflow_lock")
+    release = mocker.patch("simrun.jobrunner.main._release_workflow_lock")
 
     acquire.return_value = object()
 
@@ -328,7 +333,7 @@ def test_exception_chaining(mocker):
     wf = "wf6"
 
     mocker.patch(
-        "simrun.workflow.main._acquire_workflow_lock",
+        "simrun.jobrunner.main._acquire_workflow_lock",
         side_effect=TimeoutError("timeout"),
     )
 
@@ -397,7 +402,7 @@ class TestTrigger:
 
     def test_trigger_success(self, mock_home, input_dir, mocker):
         workflow = "workflow1"
-        src_dir = get_cylc_src_dir() / workflow
+        src_dir = get_src_dir(workflow)
         src_dir.mkdir(parents=True)
 
         cylc_cmd = get_cylc_cmd(mocker)
@@ -415,3 +420,13 @@ class TestTrigger:
             "trigger",
             "id",
         ]
+
+
+def test_get_main_flow_content():
+    content = get_main_flow_content()
+    assert "message_workflow_id=${CYLC_WORKFLOW_ID}_messenger" in content
+
+
+def test_get_message_flow_content():
+    content = get_message_flow_content()
+    assert 'external-trigger = send_message("trigger")' in content
