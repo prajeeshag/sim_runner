@@ -45,6 +45,32 @@ class TestInstall:
         ):
             install(workflow, inputdir=inputdir)
 
+    def test_install_fail_rsync_not_found(self, mocker, input_dir, mock_home):
+        """Test that install fails when rsync is not found"""
+        inputdir = input_dir
+        workflow = "workflow1"
+        (input_dir / "workflow.cylc").write_text("")
+        mocker.patch("shutil.which", return_value=None)
+
+        with pytest.raises(
+            WorkflowError, match=f"rsync not found. Install it or set RSYNC_BIN"
+        ):
+            install(workflow, inputdir=inputdir)
+
+    def test_install_fail_RSYNC_BIN_invalid(self, mocker, input_dir, mock_home):
+        """Test that install fails when RSYNC_BIN is invalid"""
+        inputdir = input_dir
+        workflow = "workflow1"
+        (input_dir / "workflow.cylc").write_text("")
+        # Set an invalid RSYNC_BIN environment variable
+        mocker.patch("os.environ", {"RSYNC_BIN": "/invalid/path/rsync"})
+
+        with pytest.raises(
+            WorkflowError, match=f"RSYNC_BIN is set but not valid: /invalid/path/rsync"
+        ):
+            install(workflow, inputdir=inputdir)
+
+
     def test_install_fail_cylc_validate_fails(self, mocker, input_dir, mock_home):
         """Test that install fails when cylc validate fails"""
         inputdir = input_dir

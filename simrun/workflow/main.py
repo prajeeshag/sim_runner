@@ -9,6 +9,9 @@ import time
 import logging
 from functools import wraps
 from typing import TypeVar, ParamSpec, Callable
+from importlib.resources import files
+
+
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -35,7 +38,7 @@ def _run_cmd(cmd: list[str]) -> None:
     except subprocess.CalledProcessError as e:
         logger.error(f"Command failed: {e.stderr}")
         cmd_str = " ".join(cmd)
-        raise WorkflowError(f"Command {cmd_str} failed: {e.stderr}")
+        raise WorkflowError(f"Command {cmd_str} failed: {e.stderr}") from e
     if result.stdout:
         logger.info(result.stdout.strip())
 
@@ -45,11 +48,11 @@ def _get_rsync_cmd() -> str:
     if env_rsync:
         if Path(env_rsync).exists():
             return env_rsync
-        raise RuntimeError(f"RSYNC_BIN is set but not valid: {env_rsync}")
+        raise WorkflowError(f"RSYNC_BIN is set but not valid: {env_rsync}")
     rsync = shutil.which("rsync")
     if rsync:
         return rsync
-    raise RuntimeError("rsync not found. Install it or set RSYNC_BIN")
+    raise WorkflowError("rsync not found. Install it or set RSYNC_BIN")
 
 def get_cylc_src_dir() -> Path:
     return Path.home() / ".simrun/cylc-src"
@@ -158,12 +161,12 @@ def _run_rsync(src_dir: Path):
 
 
 def get_main_flow_content() -> str:
-    with open(Path(__file__).parent / "main_flow.cylc", "r") as f:
-        return f.read()
+    path = files("simrun.data").joinpath("main_flow.cylc")
+    return path.read_text()
 
 def get_message_flow_content() -> str:
-    with open(Path(__file__).parent / "message_flow.cylc", "r") as f:
-        return f.read()
+    path = files("simrun.data").joinpath("message_flow.cylc")
+    return path.read_text()
 
 def _cylc_cmd(cmd: list[str]) -> None:
     _run_cmd(["cylc", *cmd])
