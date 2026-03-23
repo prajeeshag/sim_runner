@@ -53,6 +53,7 @@ def test_cylc_integration(tmp_path: Path) -> None:
             workflow_name in result.stdout
             and get_messenger_workflow_name(workflow_name) in result.stdout
         ):
+            time.sleep(1)
             break
         time.sleep(0.5)
     server.shutdown()
