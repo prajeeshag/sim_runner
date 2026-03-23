@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, mock_open, call
 import pytest
 import typer
 import logging
-from simrun_cylcer.workflow.main import (
+from simrun.workflow.main import (
     install,
     WorkflowError,
     EVENT_HANDLER,
@@ -20,7 +20,7 @@ import multiprocessing
 
 
 def get_cylc_cmd(mocker):
-    return mocker.patch("simrun_cylcer.workflow.main._cylc_cmd")
+    return mocker.patch("simrun.workflow.main._cylc_cmd")
 
 
 class TestInstall:
@@ -69,10 +69,10 @@ class TestInstall:
 
         cylc_cmd = get_cylc_cmd(mocker)
         mock_get_main_flow_content = mocker.patch(
-            "simrun_cylcer.workflow.main.get_main_flow_content"
+            "simrun.workflow.main.get_main_flow_content"
         )
         mock_get_message_flow_content = mocker.patch(
-            "simrun_cylcer.workflow.main.get_message_flow_content"
+            "simrun.workflow.main.get_message_flow_content"
         )
         main_flow_content = "main flow content"
         message_flow_content = "message flow content"
@@ -220,8 +220,8 @@ def test_release_called_even_if_fd_zero(mocker):
 def test_decorator_releases_lock_on_error(mocker):
     wf = "wf5"
 
-    acquire = mocker.patch("simrun_cylcer.workflow.main._acquire_workflow_lock")
-    release = mocker.patch("simrun_cylcer.workflow.main._release_workflow_lock")
+    acquire = mocker.patch("simrun.workflow.main._acquire_workflow_lock")
+    release = mocker.patch("simrun.workflow.main._release_workflow_lock")
 
     acquire.return_value = object()
 
@@ -239,7 +239,7 @@ def test_exception_chaining(mocker):
     wf = "wf6"
 
     mocker.patch(
-        "simrun_cylcer.workflow.main._acquire_workflow_lock",
+        "simrun.workflow.main._acquire_workflow_lock",
         side_effect=TimeoutError("timeout"),
     )
 
