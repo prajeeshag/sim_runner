@@ -1,0 +1,51 @@
+[scheduler]
+    install = payloads/
+
+[scheduling]
+    cycling mode = integer
+    initial cycle point = 1
+    [[special tasks]]
+        external-trigger = start("trigger")
+
+    [[graph]]
+        P1 = send_message?
+
+[runtime]
+    [[root]]
+        platform = {{platform}}
+        [[[events]]]
+        handlers = """
+            message_workflow_id=${CYLC_WORKFLOW_ID}_messenger
+            read -r TRIGGER_ID < $CYLC_WORKFLOW_SHARE_DIR/%(point)s/TRIGGER_ID
+            JSON=$(jq -c -n \
+              --arg trigger_id "$TRIGGER_ID" \
+              --arg event "%(event)s" \
+              --arg name "%(name)s" \
+              --arg message "%(message)s" \
+              --arg submit_time "%(submit_time)s" \
+              --arg start_time "%(start_time)s" \
+              --arg finish_time "%(finish_time)s" \
+              '{event: $event,
+                job_id: $trigger_id,
+                task: $name,
+                message: $message,
+                submit_time: $submit_time,
+                start_time: $start_time,
+                finish_time: $finish_time
+               }'
+            )
+            cylc ext-trigger $message_workflow_id trigger "$JSON"
+        """
+        handler events = submitted, submission retry, submission failed, started, retry, failed, succeeded, submission timeout, execution timeout
+
+    [[start]]
+        platform = localhost
+        script = """
+            idir=$CYLC_WORKFLOW_SHARE_DIR/$CYLC_TASK_CYCLE_POINT
+            mkdir -p $idir
+            echo ${CYLC_EXT_TRIGGER_ID} > $idir/TRIGGER_ID
+        """
+
+    [[end]]
+        platform = localhost
+        script = "echo ending job id: $CYLC_EXT_TRIGGER_ID"

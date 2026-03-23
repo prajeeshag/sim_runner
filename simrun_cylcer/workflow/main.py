@@ -18,30 +18,6 @@ JSONDict = dict[str, JSON]
 
 EVENT_HANDLER = "event_handler.sh"
 
-FLOW_CONTENT = f"""
-[scheduler]
-    install = payloads/
-
-[scheduling]
-    cycling mode = integer
-    initial cycle point = 1
-    [[special tasks]]
-        external-trigger = start("trigger")
-
-[runtime]
-    [[root]]
-        [[[events]]]
-        handlers = "{EVENT_HANDLER} %(event)s %(workflow)s %(point)s %(name)s %(message)s"
-        handler events = submitted, submission retry, submission failed, started, retry, failed, succeeded, submission timeout, execution timeout
-
-    [[start]]
-        script = "echo starting job id: $CYLC_EXT_TRIGGER_ID"
-
-    [[end]]
-        script = "echo ending job id: $CYLC_EXT_TRIGGER_ID"
-"""
-
-
 # Configure logging
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -77,6 +53,9 @@ def _get_rsync_cmd() -> str:
 
 def get_cylc_src_dir() -> Path:
     return Path.home() / ".simrun/cylc-src"
+
+def get_messenger_workflow_name(workflow_name: str) -> str:
+    return f"{workflow_name}_messenger"
 
 def _get_src_dir(workflow_name: str) -> Path:
     return get_cylc_src_dir() / workflow_name
@@ -167,18 +146,24 @@ def with_workflow_lock(timeout: int = 30) -> Callable[[Callable[P, R]], Callable
 
 def _rm_src(workflow_name: str):
     src_dir = _get_src_dir(workflow_name)
+    msg_dir = _get_src_dir(get_messenger_workflow_name(workflow_name))
     if src_dir.exists():
         shutil.rmtree(src_dir)
+    if msg_dir.exists():
+        shutil.rmtree(msg_dir)
 
 
 def _run_rsync(src_dir: Path):
     _run_cmd([_get_rsync_cmd(), "-av", "--delete", str(Path.cwd()), str(src_dir)])
 
 
-def get_eventhandler_content() -> str:
-    with open(Path(__file__).parent / "eventhandler.sh", "r") as f:
+def get_main_flow_content() -> str:
+    with open(Path(__file__).parent / "main_flow.cylc", "r") as f:
         return f.read()
 
+def get_message_flow_content() -> str:
+    with open(Path(__file__).parent / "message_flow.cylc", "r") as f:
+        return f.read()
 
 def _cylc_cmd(cmd: list[str]) -> None:
     _run_cmd(["cylc", *cmd])
@@ -212,18 +197,21 @@ def _sync_src(workflow_name: str, inputdir: Path):
         raise WorkflowError(msg)
 
     src_dir = _get_src_dir(workflow_name)
+    messenger_dir = _get_src_dir(get_messenger_workflow_name(workflow_name))
+
 
     _run_cmd([_get_rsync_cmd(), "-av", "--delete", f"{inputdir}/", f"{src_dir}/"])
 
     shutil.copy(src_dir / "workflow.cylc", src_dir / "flow.cylc")
+    flow_content = get_main_flow_content()
     with open(src_dir / "flow.cylc", "a") as f:
-        f.write(FLOW_CONTENT)
+        f.write(flow_content)
 
-    evnthndlr_content = get_eventhandler_content()
-    evnthndlr_script = src_dir / "bin" / EVENT_HANDLER
-    evnthndlr_script.parent.mkdir(parents=True, exist_ok=True)
-    with open(evnthndlr_script, "w") as f:
-        f.write(evnthndlr_content)
+    message_flow_content = get_message_flow_content()
+    messenger_dir.mkdir()
+    with open(messenger_dir / "flow.cylc", "a") as f:
+        f.write(message_flow_content)
+
 
 
 @with_workflow_lock()
@@ -231,8 +219,10 @@ def install(workflow_name: str, inputdir: Path = Path("."), timeout: int = 30):
     """Install a workflow"""
 
     src_dir = _get_src_dir(workflow_name)
+    messenger_name = get_messenger_workflow_name(workflow_name)
+    msg_dir = _get_src_dir(messenger_name)
 
-    if src_dir.exists():
+    if src_dir.exists() or msg_dir.exists():
         logger.error(f"A workflow with the name {workflow_name} already exists")
         raise WorkflowError(f"A workflow with the name {workflow_name} already exists")
 
@@ -240,16 +230,21 @@ def install(workflow_name: str, inputdir: Path = Path("."), timeout: int = 30):
 
     try:
         _cylc_validate(str(src_dir))
+        _cylc_validate(str(msg_dir))
         _cylc_install(str(src_dir))
+        _cylc_install(str(msg_dir))
     except WorkflowError:
         _rm_src(workflow_name)
         raise
 
     try:
         _cylc_play(workflow_name)
+        _cylc_play(messenger_name)
     except WorkflowError:
         _rm_src(workflow_name)
+        _rm_src(messenger_name)
         _cylc_clean(workflow_name)
+        _cylc_clean(messenger_name)
         raise
 
 
@@ -257,6 +252,7 @@ def install(workflow_name: str, inputdir: Path = Path("."), timeout: int = 30):
 def uninstall(workflow_name: str, timeout: int = 30):
     """Clean a workflow with synchronized access"""
     _cylc_clean(workflow_name)
+    _cylc_clean(get_messenger_workflow_name(workflow_name))
     _rm_src(workflow_name)
 
 
@@ -266,6 +262,7 @@ def trigger(workflow_name: str, task_id: str, payload: JSONDict, timeout: int = 
     Trigger a task with synchronized access per workflow.
     """
     src_dir = _get_src_dir(workflow_name)
+
     payload_dir = src_dir / "payloads"
 
     # TODO: Validate of payload

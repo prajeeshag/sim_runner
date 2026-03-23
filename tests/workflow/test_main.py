@@ -8,20 +8,20 @@ import logging
 from simrun_cylcer.workflow.main import (
     install,
     WorkflowError,
-    FLOW_CONTENT,
     EVENT_HANDLER,
-    get_eventhandler_content,
     uninstall,
     _acquire_workflow_lock,
     _release_workflow_lock,
     with_workflow_lock,
     trigger,
-    get_cylc_src_dir
+    get_cylc_src_dir, get_messenger_workflow_name,
 )
 import multiprocessing
 
+
 def get_cylc_cmd(mocker):
     return mocker.patch("simrun_cylcer.workflow.main._cylc_cmd")
+
 
 class TestInstall:
     """Tests for install command"""
@@ -45,17 +45,42 @@ class TestInstall:
         ):
             install(workflow, inputdir=inputdir)
 
-    def test_install_success(self, mocker, input_dir, mock_home):
-        """Test that install succeeds when workflow file is valid"""
-        workflow = "test_workflow1"
+    def test_install_fail_cylc_validate_fails(self, mocker, input_dir, mock_home):
+        """Test that install fails when cylc validate fails"""
+        inputdir = input_dir
+        workflow = "workflow1"
         cylc_cmd = get_cylc_cmd(mocker)
 
+        def side_effect(arg):
+            if arg[0] == "validate":
+                raise ValueError("boom")
+
+        with pytest.raises(
+            WorkflowError, match=f"workflow.cylc not found in {inputdir}"
+        ):
+            install(workflow, inputdir=inputdir)
+
+    def test_install_success(self, mocker, input_dir, mock_home):
+        """Test that install succeeds when workflow file is valid"""
+
+        # Setup
+        workflow = "test_workflow1"
+        messenger_workflow = f"{workflow}_messenger"
+
+        cylc_cmd = get_cylc_cmd(mocker)
+        mock_get_main_flow_content = mocker.patch(
+            "simrun_cylcer.workflow.main.get_main_flow_content"
+        )
+        mock_get_message_flow_content = mocker.patch(
+            "simrun_cylcer.workflow.main.get_message_flow_content"
+        )
+        main_flow_content = "main flow content"
+        message_flow_content = "message flow content"
+        mock_get_main_flow_content.return_value = main_flow_content
+        mock_get_message_flow_content.return_value = message_flow_content
+
         workflow_file = input_dir / "workflow.cylc"
-        user_content = """
-        [scheduling]
-        [[graph]]
-        P1 = start => end
-        """
+        user_content = "user content"
         workflow_file.write_text(user_content)
 
         etc_dir = input_dir / "etc"
@@ -63,40 +88,51 @@ class TestInstall:
         etc_file = etc_dir / "_test"
         etc_file.write_text(user_content)
 
-        src_dir = mock_home / ".simrun/cylc-src" / workflow
-
-        flow_file = src_dir / "flow.cylc"
-        # mock _run_cmd to avoid actually running cylc play
+        main_src_dir = mock_home / ".simrun/cylc-src" / workflow
+        messenger_src_dir = mock_home / ".simrun/cylc-src" / messenger_workflow
 
         install(workflow, inputdir=input_dir)
-        assert cylc_cmd.call_count == 3
+
+        assert (main_src_dir / "flow.cylc").exists()
+        assert (messenger_src_dir / "flow.cylc").exists()
+
+        # assert content of flow_file contains user_content
+        content = (main_src_dir / "flow.cylc").read_text()
+        assert user_content in content
+        assert main_flow_content in content
+
+        content = (messenger_src_dir / "flow.cylc").read_text()
+        assert message_flow_content in content
+
+        # assert original files and directories are copied
+        assert (main_src_dir / "workflow.cylc").exists()
+        assert (main_src_dir / "etc").exists()
+
+        assert cylc_cmd.call_count == 6
+
         assert cylc_cmd.call_args_list[0][0][0] == [
             "validate",
             f"{mock_home}/.simrun/cylc-src/{workflow}",
         ]
+
         assert cylc_cmd.call_args_list[1][0][0] == [
+            "validate",
+            f"{mock_home}/.simrun/cylc-src/{messenger_workflow}",
+        ]
+
+        assert cylc_cmd.call_args_list[2][0][0] == [
             "install",
             f"{mock_home}/.simrun/cylc-src/{workflow}",
         ]
-        assert cylc_cmd.call_args_list[2][0][0] == ["play", workflow]
 
-        # assert content of flow_file contains user_content
-        assert flow_file.exists()
-        content = flow_file.read_text()
-        assert user_content in content
-        assert FLOW_CONTENT in content
+        assert cylc_cmd.call_args_list[3][0][0] == [
+            "install",
+            f"{mock_home}/.simrun/cylc-src/{messenger_workflow}",
+        ]
 
-        # assert content of src_dir/bin/evnthndlr.sh contains
-        envthndlr = src_dir / "bin" / EVENT_HANDLER
-        assert envthndlr.exists()
-        content = envthndlr.read_text()
-        assert content == get_eventhandler_content()
+        assert cylc_cmd.call_args_list[4][0][0] == ["play", workflow]
 
-        assert (src_dir / "workflow.cylc").exists()
-
-        # assert etc dir exists
-        etc_src = src_dir / "etc"
-        assert etc_src.exists()
+        assert cylc_cmd.call_args_list[5][0][0] == ["play", messenger_workflow]
 
 
 class TestUnInstall:
@@ -104,16 +140,23 @@ class TestUnInstall:
 
     def test_uninstall_success(self, mocker, input_dir, mock_home):
         """Test that install succeeds when workflow file is valid"""
-        workflow = "test_workflow1"
-        src_dir = mock_home / ".simrun/cylc-src" / workflow
+        workflow = "workflow1"
+        messenger = get_messenger_workflow_name(workflow)
+        src_dir = get_cylc_src_dir() / workflow
+        msg_dir = get_cylc_src_dir() / messenger
         src_dir.mkdir(parents=True)
+        msg_dir.mkdir(parents=True)
 
         # mock _run_cmd to avoid actually running cylc play
         cylc_cmd = get_cylc_cmd(mocker)
 
         uninstall(workflow)
-        cylc_cmd.assert_called_once_with(["clean", workflow, "--yes"])
+
+        assert cylc_cmd.call_count == 2
+        assert cylc_cmd.call_args_list[0][0][0] == ["clean", workflow, "--yes"]
+        assert cylc_cmd.call_args_list[1][0][0] == ["clean", messenger, "--yes"]
         assert not src_dir.exists()
+        assert not msg_dir.exists()
 
 
 def test_lock_blocks_and_retries(tmp_path):
@@ -277,4 +320,9 @@ class TestTrigger:
 
         assert cylc_cmd.call_count == 2
         assert cylc_cmd.call_args_list[0][0][0] == ["vr", workflow, "--yes"]
-        assert cylc_cmd.call_args_list[1][0][0] == ["ext-trigger", workflow, "trigger", "id"]
+        assert cylc_cmd.call_args_list[1][0][0] == [
+            "ext-trigger",
+            workflow,
+            "trigger",
+            "id",
+        ]

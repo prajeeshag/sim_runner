@@ -1,0 +1,21 @@
+[scheduling]
+    cycling mode = integer
+    initial cycle point = 1
+    runahead limit = P4
+
+    [[special tasks]]
+        external-trigger = send_message("trigger")
+    [[graph]]
+        P1 = send_message?
+[runtime]
+    [[send_message]]
+        script = """
+            JSON_FILE=${CYLC_EXT_TRIGGER_ID}
+            curl "$JOB_STATUS_URL" \
+              -H "Content-Type: application/json" \
+              -H "Authorization: Bearer $TOKEN" \
+              -d @"$JSON_FILE"
+        """
+        [[[environment]]]
+            JOB_STATUS_URL = {{status_update_url}}
+            TOKEN = {{token}}

@@ -3,6 +3,9 @@ import typer
 from .main import install
 from pathlib import Path
 
+from cylc.flow.parsec.fileparse import read_and_proc
+
+
 app = typer.Typer()
 
 

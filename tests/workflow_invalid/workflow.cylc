@@ -1,6 +1,0 @@
-[scheduling]
-    runahead limit = P4
-    [[graph]]
-        P1 = """
-            start => run => end
-        """
