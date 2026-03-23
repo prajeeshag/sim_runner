@@ -28,10 +28,9 @@ def test_cylc_integration(tmp_path: Path) -> None:
             P1 = start => end
     """)
 
-
     port: int = 8000
     status_url = f"http://localhost:{port}"
-    token="token0000"
+    token = "token0000"
 
     uninstall(workflow_name)
     server = start_server(port)
