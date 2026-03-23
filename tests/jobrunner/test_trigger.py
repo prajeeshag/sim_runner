@@ -8,7 +8,7 @@ def test_trigger_fail_workflow_directory_not_found():
         trigger("workflow", "id", {})
 
 
-def test_trigger_success(mock_cylc_cmd, mocker):
+def test_trigger_success(mock_cylc_cmd):
     cylc_cmd = mock_cylc_cmd()
     workflow = "workflow1"
     src_dir = get_src_dir(workflow)
