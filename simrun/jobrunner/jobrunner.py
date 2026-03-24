@@ -122,7 +122,6 @@ def play(workflow_name: str, timeout: int = 30):
         raise JobRunnerError(f"cylc play failed: {e}") from e
 
 
-@with_workflow_lock()
 def stop(workflow_name: str, timeout: int = 30):
     try:
         cylc_stop(workflow_name)
