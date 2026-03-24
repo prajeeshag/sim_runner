@@ -7,7 +7,7 @@ from simrun.jobrunner.locking import (
     _acquire_workflow_lock,
     _release_workflow_lock,
     with_workflow_lock,
-    WorkflowError,
+    JobRunnerError,
 )
 
 
@@ -60,8 +60,6 @@ def test_lock_release_allows_reacquire():
 
 def test_release_called_even_if_fd_zero(mocker):
     """Test that release is called even when fd is 0"""
-    wf = "wf4"
-
     fake_fd = mocker.Mock()
     fake_fd.closed = False
     fake_fd.fileno.return_value = 0  # simulate fd=0
@@ -106,7 +104,7 @@ def test_exception_chaining(mocker):
     def func(wf):
         pass
 
-    with pytest.raises(WorkflowError) as e:
+    with pytest.raises(JobRunnerError) as e:
         func(wf)
 
     assert isinstance(e.value.__cause__, TimeoutError)
@@ -124,6 +122,7 @@ def _run_locked(func, wf, q):
 def slow_func(workflow_name: str):
     """Helper function that simulates slow operation"""
     import time
+
     time.sleep(1)
 
 

@@ -3,8 +3,6 @@ Shared test fixtures for simrun-cylcer tests
 """
 
 import pytest
-from pathlib import Path
-from unittest.mock import MagicMock
 
 
 @pytest.fixture(autouse=True)

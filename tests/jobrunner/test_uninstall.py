@@ -1,11 +1,10 @@
 """Tests for the uninstall command"""
 
-from simrun.jobrunner.main import (
+from simrun.jobrunner.jobrunner import (
     uninstall,
     get_src_dir,
     get_messenger_workflow_name,
 )
-
 
 
 class TestUnInstall:

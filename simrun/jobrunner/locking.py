@@ -5,7 +5,7 @@ from pathlib import Path
 from functools import wraps
 from typing import TypeVar, ParamSpec, Callable
 
-from .types import WorkflowError
+from .types import JobRunnerError
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def _get_lock_file(workflow_name: str) -> Path:
-    lock_dir =  Path("/tmp/.simrun/.locks")
+    lock_dir = Path("/tmp/.simrun/.locks")
     lock_dir.mkdir(parents=True, exist_ok=True)
     return lock_dir / f"{workflow_name}.lock"
 
@@ -58,7 +58,7 @@ def with_workflow_lock(timeout: int = 30) -> Callable[[Callable[P, R]], Callable
                 return result
             except TimeoutError as e:
                 logger.error(f"Lock acquisition failed: {e}")
-                raise WorkflowError(f"Lock acquisition failed: {e}") from e
+                raise JobRunnerError(f"Lock acquisition failed: {e}") from e
             finally:
                 if lock_fd is not None:
                     _release_workflow_lock(lock_fd)

@@ -1,6 +1,22 @@
-JSON = str | int | float | bool | None | dict[str, "JSON"] | list["JSON"]
-JSONDict = dict[str, JSON]
+from typing import Union
+from typing_extensions import TypeAliasType
 
 
-class WorkflowError(Exception):
+class JobRunnerError(Exception):
     pass
+
+
+JSON = TypeAliasType(
+    "JSON",
+    Union[
+        str,
+        int,
+        float,
+        bool,
+        None,
+        dict[str, "JSON"], #type: ignore[valid-type]
+        list["JSON"], #type: ignore[valid-type]
+    ],
+)
+
+JSONDict = dict[str, JSON]

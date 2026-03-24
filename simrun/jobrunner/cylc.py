@@ -1,24 +1,22 @@
 import subprocess
 import logging
 
-from .types import WorkflowError
-
 logger = logging.getLogger(__name__)
 
 
-def _run_cmd(cmd: list[str]) -> None:
+def _run_cmd(cmd: list[str]) -> str:
     try:
         result = subprocess.run(cmd, text=True, capture_output=True, check=True)
     except subprocess.CalledProcessError as e:
         logger.error(f"Command failed: {e.stderr}")
-        cmd_str = " ".join(cmd)
-        raise WorkflowError(f"Command {cmd_str} failed: {e.stderr}") from e
+        raise
     if result.stdout:
         logger.info(result.stdout.strip())
+    return result.stdout.strip()
 
 
-def _cylc_cmd(cmd: list[str]) -> None:
-    _run_cmd(["cylc", *cmd])
+def _cylc_cmd(cmd: list[str]) -> str:
+    return _run_cmd(["cylc", *cmd])
 
 
 def cylc_play(workflow_name: str):
@@ -47,3 +45,11 @@ def cylc_ext_trigger(workflow_name: str, trigger_name: str, trigger_id: str):
 
 def cylc_vr(workflow_name: str):
     _cylc_cmd(["vr", workflow_name, "--yes"])
+
+
+def cylc_check_running(workflow_name: str) -> bool:
+    try:
+        running = _cylc_cmd(["scan", "--state", "running"])
+    except subprocess.CalledProcessError:
+        return False
+    return f"{workflow_name}/" in running

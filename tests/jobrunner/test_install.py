@@ -2,9 +2,9 @@
 
 import pytest
 from pathlib import Path
-from simrun.jobrunner.main import (
+from simrun.jobrunner.jobrunner import (
     install,
-    WorkflowError,
+    JobRunnerError,
     get_src_dir,
     get_messenger_workflow_name,
 )
@@ -14,7 +14,7 @@ def test_install_fail_src_exist():
     """Test that install fails when source directory already exists"""
     workflow_name = "existing_workflow"
     get_src_dir(workflow_name).mkdir(parents=True)
-    with pytest.raises(WorkflowError) as e:
+    with pytest.raises(JobRunnerError) as e:
         install(workflow_name, Path("."), "", "")
     assert str(e.value) == f"A workflow with the name {workflow_name} already exists"
 
@@ -23,7 +23,7 @@ def test_install_fail_workflow_file_not_exist(input_dir):
     """Test that install fails when workflow file doesn't exist"""
     inputdir = input_dir
     workflow = "test_workflow1"
-    with pytest.raises(WorkflowError, match=f"workflow.cylc not found in {inputdir}"):
+    with pytest.raises(JobRunnerError, match=f"workflow.cylc not found in {inputdir}"):
         install(workflow, inputdir, "", "")
 
 
@@ -35,7 +35,7 @@ def test_install_fail_rsync_not_found(mocker, input_dir):
     mocker.patch("shutil.which", return_value=None)
 
     with pytest.raises(
-        WorkflowError, match=f"rsync not found. Install it or set RSYNC_BIN"
+        JobRunnerError, match="rsync not found. Install it or set RSYNC_BIN"
     ):
         install(workflow, inputdir, "", "")
 
@@ -49,7 +49,7 @@ def test_install_fail_RSYNC_BIN_invalid(mocker, input_dir):
     mocker.patch("os.environ", {"RSYNC_BIN": "/invalid/path/rsync"})
 
     with pytest.raises(
-        WorkflowError, match=f"RSYNC_BIN is set but not valid: /invalid/path/rsync"
+        JobRunnerError, match="RSYNC_BIN is set but not valid: /invalid/path/rsync"
     ):
         install(workflow, inputdir, "", "")
 
@@ -65,11 +65,11 @@ def test_install_fail_cylc_validate_fails(mocker, input_dir, mock_cylc_cmd):
 
     def side_effect(arg):
         if arg[0] == "validate":
-            raise WorkflowError("boom")
+            raise Exception("boom")
 
     cylc_cmd = mock_cylc_cmd(side_effect=side_effect)
 
-    with pytest.raises(WorkflowError, match=f"boom"):
+    with pytest.raises(JobRunnerError, match="boom"):
         install(workflow, inputdir, "", "")
 
     cylc_cmd.assert_called_once_with(["validate", str(src_dir)])
@@ -88,11 +88,11 @@ def test_install_fail_cylc_install_fails(mocker, input_dir, mock_cylc_cmd):
 
     def side_effect(arg):
         if arg[0] == "install":
-            raise WorkflowError("boom")
+            raise Exception("boom")
 
     cylc_cmd = mock_cylc_cmd(side_effect=side_effect)
 
-    with pytest.raises(WorkflowError, match=f"boom"):
+    with pytest.raises(JobRunnerError, match="boom"):
         install(workflow, inputdir, "", "")
 
     assert cylc_cmd.call_count == 3

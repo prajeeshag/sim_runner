@@ -5,7 +5,7 @@ from pathlib import Path
 from importlib.resources import files
 from jinja2 import Template
 
-from .types import WorkflowError
+from .types import JobRunnerError
 from .cylc import _run_cmd
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def sync_src(workflow_name: str, inputdir: Path, job_status_url: str, token: str
     if not workflow_file.exists():
         msg = f"workflow.cylc not found in {inputdir}"
         logger.error(msg)
-        raise WorkflowError(msg)
+        raise JobRunnerError(msg)
 
     src_dir = get_src_dir(workflow_name)
     messenger_dir = get_src_dir(get_messenger_workflow_name(workflow_name))
@@ -68,8 +68,8 @@ def _get_rsync_cmd() -> str:
     if env_rsync:
         if Path(env_rsync).exists():
             return env_rsync
-        raise WorkflowError(f"RSYNC_BIN is set but not valid: {env_rsync}")
+        raise JobRunnerError(f"RSYNC_BIN is set but not valid: {env_rsync}")
     rsync = shutil.which("rsync")
     if rsync:
         return rsync
-    raise WorkflowError("rsync not found. Install it or set RSYNC_BIN")
+    raise JobRunnerError("rsync not found. Install it or set RSYNC_BIN")

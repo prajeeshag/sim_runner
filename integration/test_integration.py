@@ -4,7 +4,7 @@ from pathlib import Path
 
 from test_server import start_server, Handler
 
-from simrun.jobrunner.main import (
+from simrun.jobrunner.jobrunner import (
     install,
     uninstall,
     trigger,
