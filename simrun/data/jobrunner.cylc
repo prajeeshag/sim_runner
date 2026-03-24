@@ -1,0 +1,59 @@
+[scheduling]
+    cycling mode = integer
+    initial cycle point = 1
+    [[special tasks]]
+        external-trigger = run("trigger")
+    [[graph]]
+        P1 = """
+        run:failed => run_failed
+        """
+[runtime]
+    [[root]]
+        platform = localhost
+        [[[environment]]]
+            PAYLOAD_DIR={{payload_dir}}
+            JOB_SRC_DIR={{job_src_dir}}
+            JOB_STATUS_DIR={{job_status_dir}}
+            STATUS_FILE=$JOB_STATUS_DIR/$CYLC_EXT_TRIGGER_ID
+            SUBWF_ID=${CYLC_WORKFLOW_ID}_run${CYLC_TASK_CYCLE_POINT}
+            PAYLOAD=$PAYLOAD_DIR/${CYLC_EXT_TRIGGER_ID}.json
+
+    [[run_failed]]
+        script = """
+            set -x
+            echo "failed" > $STATUS_FILE
+        """
+
+    [[run]]
+        script = """
+            set -x
+            STATUS_FILE=$JOB_STATUS_DIR/$CYLC_EXT_TRIGGER_ID
+            echo "running" > $STATUS_FILE
+            cp -r $JOB_SRC_DIR/* .
+            cp $PAYLOAD payload.json
+
+            if [[ $CYLC_TASK_SUBMIT_NUMBER -eq 1 ]]; then
+               {{task_cmd.cylc_vip}}
+               #cylc vip -n "$SUBWF_ID" --no-run-name .
+            else
+               {{task_cmd.cylc_vr}}
+               #cylc vr "$SUBWF_ID"
+            fi
+
+            #while cylc ping $SUBWF_ID; do
+            while {{task_cmd.cylc_ping}}; do
+                sleep 30
+            done
+
+            TASK_POOL={{task_cmd.task_pool}}
+            #TASK_POOL=$(sqlite3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")
+
+            if [[ -z "$TASK_POOL" ]]; then
+                echo "$SUBWF_ID completed."
+                rm -rf *
+                echo "finished" > $STATUS_FILE
+                exit 0
+            fi
+            echo "$SUBWF_ID stopped early."
+            exit 1
+        """

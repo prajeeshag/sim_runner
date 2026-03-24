@@ -1,20 +1,24 @@
+import enum
+import hashlib
 import json
 import logging
 from pathlib import Path
+import shutil
+from importlib.resources import files
+
+from jinja2 import Environment, StrictUndefined
 
 from .types import JSONDict, JobRunnerError
 from .locking import with_workflow_lock
 from .cylc import (
-    cylc_check_running,
     cylc_ext_trigger,
+    cylc_ping,
     cylc_play,
     cylc_stop,
     cylc_clean,
     cylc_validate,
     cylc_install,
-    cylc_vr,
 )
-from .sync import get_src_dir, get_messenger_workflow_name, sync_src, rm_src
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -22,84 +26,163 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+class JobState(enum.StrEnum):
+    FINISHED = "finished"
+    RUNNING = "running"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
+    SUBMITTED = "submitted"
+
+
+def json_dumps(data: JSONDict) -> str:
+    return json.dumps(
+        data,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+def hash(s: str) -> str:
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+def write_text(path: Path, content: str) -> None:
+    path.write_text(content)
+
+def get_src_dir(workflow_name: str) -> Path:
+    return Path.home() / ".simrun/cylc-src" / workflow_name
+
+def get_payload_dir(workflow_name: str) -> Path:
+    return get_src_dir(workflow_name) / "payload"
+
+def get_payload_file(workflow_name: str, job_id: str) -> Path:
+    return get_payload_dir(workflow_name) / f"{job_id}.json"
+
+def get_job_src_dir(workflow_name: str) -> Path:
+    return get_src_dir(workflow_name) / "job_src"
+
+def get_job_status_dir(workflow_name: str) -> Path:
+    return get_src_dir(workflow_name) / "job_status"
+
+def get_task_cmd() -> dict[str, str]:
+    return {
+        "cylc_vip": 'cylc vip -n "$SUBWF_ID" --no-run-name .',
+        "cylc_vr": 'cylc vr "$SUBWF_ID"',
+        "cylc_ping": 'cylc ping $SUBWF_ID',
+        "task_pool": '$(sqlite3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")'
+    }
+
+def get_job_status_file(workflow_name: str, job_id: str) -> Path:
+    return get_job_status_dir(workflow_name) / job_id
+
+
+def get_jobrunner_content() -> str:
+    path = files("simrun.data").joinpath("jobrunner.cylc")
+    return path.read_text()
+
+def _sync_src(workflow_name: str):
+    src_dir = get_src_dir(workflow_name)
+    src_dir.mkdir(parents=True, exist_ok=True)
+    env = Environment(undefined=StrictUndefined)
+    template = env.from_string(get_jobrunner_content())
+    content = template.render(
+        payload_dir=get_payload_dir(workflow_name),
+        job_src_dir=get_job_src_dir(workflow_name),
+        job_status_dir=get_job_status_dir(workflow_name),
+        task_cmd=get_task_cmd(),
+    )
+    (src_dir / "flow.cylc").write_text(content)
+
+
 @with_workflow_lock()
 def install(
     workflow_name: str,
-    inputdir: Path,
-    job_status_url: str,
-    token: str,
     timeout: int = 30,
 ):
     src_dir = get_src_dir(workflow_name)
-    messenger_name = get_messenger_workflow_name(workflow_name)
-    msg_dir = get_src_dir(messenger_name)
 
-    if src_dir.exists() or msg_dir.exists():
+    if src_dir.exists():
         logger.error(f"A workflow with the name {workflow_name} already exists")
         raise JobRunnerError(f"A workflow with the name {workflow_name} already exists")
 
-    sync_src(workflow_name, inputdir, job_status_url, token)
+    _sync_src(workflow_name)
 
     try:
         cylc_validate(str(src_dir))
-        cylc_validate(str(msg_dir))
-        cylc_install(str(src_dir))
-        cylc_install(str(msg_dir))
+        cylc_install(str(src_dir), workflow_name)
     except Exception as e:
-        rm_src(workflow_name)
+        _rm_src(workflow_name)
         raise JobRunnerError(f"Cylc command failed: {e}") from e
 
 
 @with_workflow_lock()
 def play(workflow_name: str, timeout: int = 30):
-    messenger_name = get_messenger_workflow_name(workflow_name)
-    cylc_play(workflow_name)
     try:
-        cylc_play(messenger_name)
+        cylc_play(workflow_name)
     except Exception as e:
-        cylc_stop(workflow_name)
         raise JobRunnerError(f"cylc play failed: {e}") from e
 
 
 @with_workflow_lock()
 def stop(workflow_name: str, timeout: int = 30):
-    messenger_name = get_messenger_workflow_name(workflow_name)
-    cylc_stop(workflow_name)
-    cylc_stop(messenger_name)
+    try:
+        cylc_stop(workflow_name)
+    except Exception as e:
+        raise JobRunnerError(f"stop failed: {e}") from e
 
 
 @with_workflow_lock()
 def uninstall(workflow_name: str, timeout: int = 30):
-    cylc_clean(workflow_name)
-    cylc_clean(get_messenger_workflow_name(workflow_name))
-    rm_src(workflow_name)
+    try:
+        cylc_clean(workflow_name)
+        _rm_src(workflow_name)
+    except Exception as e:
+        raise JobRunnerError(f"uninstall failed: {e}") from e
+
+
+def job_state(workflow_name: str, job_id: str) -> JobState:
+    status_file = get_job_status_file(workflow_name, job_id)
+    if not status_file.exists():
+        return JobState.UNKNOWN
+    status = status_file.read_text().strip()
+    if status == "finished":
+        return JobState.FINISHED
+    if status == "failed":
+        return JobState.FAILED
+    if status == "running":
+        return JobState.RUNNING
+    if status == "submitted":
+        return JobState.SUBMITTED
+    raise JobRunnerError(f"Unknown status: {status}")
+
+
+def _rm_src(workflow_name: str):
+    src_dir = get_src_dir(workflow_name)
+    if src_dir.exists():
+        shutil.rmtree(src_dir)
 
 
 @with_workflow_lock()
-def trigger(workflow_name: str, task_id: str, payload: JSONDict, timeout: int = 30):
-    src_dir = get_src_dir(workflow_name)
-    payload_dir = src_dir / "payloads"
-
-    if not cylc_check_running(workflow_name):
+def trigger(workflow_name: str, payload: JSONDict, timeout: int = 30) -> str:
+    if not cylc_ping(workflow_name):
         raise JobRunnerError(f"Workflow not running: {workflow_name}")
 
-    if not cylc_check_running(get_messenger_workflow_name(workflow_name)):
-        raise JobRunnerError(f"Messenger not running: {get_messenger_workflow_name(workflow_name)}")
+    payload_dir = get_payload_dir(workflow_name)
+    payload_dir.mkdir(exist_ok=True)
+
+    status_dir = get_job_status_dir(workflow_name)
+    status_dir.mkdir(exist_ok=True)
+
+    payload_str = json_dumps(payload)
+    job_id = hash(payload_str)
+
+    payload_path = get_payload_file(workflow_name, job_id)
+    write_text(payload_path, payload_str)
 
     try:
-        payload_dir.mkdir(exist_ok=True)
-    except Exception as e:
-        raise JobRunnerError(f"Could not create payload directory: {e}") from e
-
-    payload_str = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    payload_path = payload_dir / f"{task_id}.json"
-
-    with open(payload_path, "w") as f:
-        f.write(payload_str)
-
-    try:
-        cylc_vr(workflow_name)
-        cylc_ext_trigger(workflow_name, "trigger", task_id)
+        cylc_ext_trigger(workflow_name, "trigger", job_id)
     except Exception as e:
         payload_path.unlink(missing_ok=True)
         raise JobRunnerError(f"cylc command failed: {e}") from e
+
+    write_text(get_job_status_file(workflow_name, job_id), "submitted")
+    return job_id

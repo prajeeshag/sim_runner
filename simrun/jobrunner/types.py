@@ -14,8 +14,8 @@ JSON = TypeAliasType(
         float,
         bool,
         None,
-        dict[str, "JSON"], #type: ignore[valid-type]
-        list["JSON"], #type: ignore[valid-type]
+        dict[str, "JSON"],  # type: ignore[valid-type]
+        list["JSON"],  # type: ignore[valid-type]
     ],
 )
 

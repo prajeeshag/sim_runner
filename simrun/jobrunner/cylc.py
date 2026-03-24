@@ -23,8 +23,8 @@ def cylc_play(workflow_name: str):
     _cylc_cmd(["play", workflow_name])
 
 
-def cylc_install(src_dir: str):
-    _cylc_cmd(["install", str(src_dir)])
+def cylc_install(src_dir: str, workflow_name: str):
+    _cylc_cmd(["install", "--no-run-name", "-n", workflow_name, str(src_dir)])
 
 
 def cylc_stop(workflow_name: str):
@@ -47,9 +47,9 @@ def cylc_vr(workflow_name: str):
     _cylc_cmd(["vr", workflow_name, "--yes"])
 
 
-def cylc_check_running(workflow_name: str) -> bool:
+def cylc_ping(workflow_name: str) -> bool:
     try:
-        running = _cylc_cmd(["scan", "--state", "running"])
+        _cylc_cmd(["ping", workflow_name])
+        return True
     except subprocess.CalledProcessError:
         return False
-    return f"{workflow_name}/" in running

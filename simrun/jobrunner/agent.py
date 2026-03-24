@@ -1,6 +1,4 @@
 import asyncio
-import threading
-import time
 from typing import Any
 
 from .jobrunner import trigger
@@ -10,11 +8,14 @@ import httpx
 
 
 import logging
+
 logger = logging.getLogger(__name__)
+
 
 class Payload(BaseModel):
     job_id: str
     data: JSONDict
+
 
 async def get_job(
     client: httpx.AsyncClient,
@@ -38,6 +39,7 @@ async def _submit_job(
         job_id,
         payload.data,
     )
+
 
 async def submit_job(
     client: httpx.AsyncClient,
