@@ -38,7 +38,7 @@
             cp $PAYLOAD payload.json
 
             if [[ $CYLC_TASK_SUBMIT_NUMBER -eq 1 ]]; then
-                $CYLC_EXE vip -n "$SUBWF_ID" --no-run-name .
+                $CYLC_EXE vip -n $SUBWF_ID --no-run-name .
             else
                 $CYLC_EXE vr --yes "$SUBWF_ID"
             fi

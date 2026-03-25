@@ -146,7 +146,13 @@ async def test_cylc_integration_finished(mocker, mock_bin) -> None:
     try:
         assert job_state(workflow_name, job_id) == JobState.FINISHED
         assert mock_cylc_cmd.call_count() == 3
+        assert mock_cylc_cmd.args() == [
+            f"vip -n {workflow_name}_run1 --no-run-name .",
+            f"ping {workflow_name}_run1",
+            f"clean --yes {workflow_name}_run1",
+        ]
         assert mock_sqlite3_cmd.call_count() == 1
+        assert f"cylc-run/{workflow_name}_run1/log" in mock_sqlite3_cmd.args()[0]
     finally:
         force_clean(workflow_name)
 
