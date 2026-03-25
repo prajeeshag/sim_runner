@@ -1,6 +1,7 @@
 import asyncio
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
@@ -41,10 +42,11 @@ def stop_and_wait(workflow_name: str) -> None:
         time.sleep(1)
 
 
-class CommandResult(TypedDict):
-    stdout: str
-    stderr: str
-    return_code: int
+@dataclass
+class CommandResult:
+    return_code: int = 0
+    stdout: str = ""
+    stderr: str = ""
 
 
 @pytest.fixture
@@ -59,73 +61,68 @@ class MockBashCommand:
         self,
         bin_dir: str,
         name: str,
-        return_code: int = 0,
-        stdout: str | None = None,
-        stderr: str | None = None,
-        side_effect: dict[str, CommandResult] | None = None,
+        default: CommandResult = CommandResult(),
+        when: dict[str, CommandResult] | None = None,
     ):
         self.name = name
-        self.return_code = return_code
-        self.stdout = stdout
-        self.stderr = stderr
-        self.side_effect = side_effect
-        self.args_file = str(Path(bin_dir) / f"__args_{name}")
-        self.bin_dir = bin_dir
-        self.path = self._activate()
-
-    def call_count(self) -> int:
-        text = Path(self.args_file).read_text()
-        return len(text.splitlines())
-
-    def args(self) -> list[str]:
-        text = Path(self.args_file).read_text()
-        return text.splitlines()
-
-    def _activate(self) -> str:
+        self._args_file = Path(bin_dir) / f"__args_{name}"
+        self._args_file.touch()
         lines = ["#!/bin/bash"]
-        lines.append(f'echo "$@" >> {self.args_file}')
-        if self.side_effect is not None:
-            for arg, result in self.side_effect.items():
+        lines.append(f'echo "$@" >> {str(self._args_file)}')
+        if when is not None:
+            for arg, result in when.items():
                 lines.append(f'if [[ "$@" == *"{arg}"* ]]; then')
-                lines.extend(self._block_content(**result))
+                lines.extend(self._block_content(result))
                 lines.append("fi")
-        lines.extend(self._block_content(self.return_code, self.stdout, self.stderr))
-        (Path(self.bin_dir) / self.name).write_text("\n".join(lines))
-        (Path(self.bin_dir) / self.name).chmod(0o755)
-        return str(Path(self.bin_dir) / self.name)
+        lines.extend(self._block_content(default))
+        (Path(bin_dir) / self.name).write_text("\n".join(lines))
+        (Path(bin_dir) / self.name).chmod(0o755)
+        self.path = str(Path(bin_dir) / self.name)
 
-    def _block_content(
-        self,
-        return_code: int = 0,
-        stdout: str | None = None,
-        stderr: str | None = None,
-    ):
+    def _block_content(self, v: CommandResult):
         lines = []
-        if stdout is not None:
-            lines.append(f"echo {stdout}")
-        if stderr is not None:
-            lines.append(f"echo {stderr} >&2")
-        lines.append(f"exit {return_code}")
+        if v.stdout is not None:
+            lines.append(f"echo {v.stdout}")
+        if v.stderr is not None:
+            lines.append(f"echo {v.stderr} >&2")
+        lines.append(f"exit {v.return_code}")
         return lines
+
+    @property
+    def call_count(self) -> int:
+        return len(self.all_calls)
+
+    @property
+    def all_calls(self) -> list[str]:
+        return self._args_file.read_text().splitlines()
+
+    @property
+    def last_call(self) -> str | None:
+        return self.all_calls[-1] if self.all_calls else None
+
+
+@pytest.fixture
+def bash_command(mock_bin):
+    def _make(name, default=CommandResult(), when=None):
+        return MockBashCommand(mock_bin, name, default, when)
+
+    return _make
 
 
 @pytest.mark.asyncio
-async def test_cylc_integration_finished(mocker, mock_bin) -> None:
+async def test_cylc_integration_finished(mocker, bash_command) -> None:
     workflow_name = "test_finished"
     force_clean(workflow_name)
 
-    mock_cylc_cmd = MockBashCommand(
-        bin_dir=mock_bin,
+    mock_cylc_cmd = bash_command(
         name="cylc",
-        side_effect={
-            "ping test_finished": {
-                "return_code": 1,
-                "stderr": "",
-                "stdout": "",
-            },
+        when={
+            "ping test_finished": CommandResult(
+                return_code=1,
+            )
         },
     )
-    mock_sqlite3_cmd = MockBashCommand(bin_dir=mock_bin, name="sqlite3")
+    mock_sqlite3_cmd = bash_command(name="sqlite3")
     mocker.patch(
         "simrun.jobrunner.jobrunner.get_cylc_executable",
         return_value=mock_cylc_cmd.path,
@@ -145,14 +142,14 @@ async def test_cylc_integration_finished(mocker, mock_bin) -> None:
     stop_and_wait(workflow_name)
     try:
         assert job_state(workflow_name, job_id) == JobState.FINISHED
-        assert mock_cylc_cmd.call_count() == 3
-        assert mock_cylc_cmd.args() == [
+        assert mock_cylc_cmd.call_count == 3
+        assert mock_cylc_cmd.all_calls == [
             f"vip -n {workflow_name}_run1 --no-run-name .",
             f"ping {workflow_name}_run1",
             f"clean --yes {workflow_name}_run1",
         ]
-        assert mock_sqlite3_cmd.call_count() == 1
-        assert f"cylc-run/{workflow_name}_run1/log" in mock_sqlite3_cmd.args()[0]
+        assert mock_sqlite3_cmd.call_count == 1
+        assert f"cylc-run/{workflow_name}_run1/log" in mock_sqlite3_cmd.last_call
     finally:
         force_clean(workflow_name)
 
