@@ -1,10 +1,11 @@
 """Tests for the install command"""
 
 import pytest
+
 from simrun.jobrunner.jobrunner import (
-    install,
     JobRunnerError,
     get_src_dir,
+    install,
 )
 
 
@@ -81,12 +82,14 @@ def test_install_success(mocker, mock_cylc_cmd):
     )
 
     mocker.patch(
-        "simrun.jobrunner.jobrunner.get_task_cmd", return_value={
-            "cylc_vip": "cylc_vip",
-            "cylc_vr": "cylc_vr",
-            "cylc_ping": "cylc_ping",
-            "task_pool": "task_pool",
-        }
+        "simrun.jobrunner.jobrunner.get_task_cmd",
+        return_value={
+            "cylc_vip": "cylc_vip__",
+            "cylc_vr": "cylc_vr__",
+            "cylc_ping": "cylc_ping__",
+            "task_pool": "task_pool__",
+            "clean": "task_clean__",
+        },
     )
 
     install(workflow)
@@ -98,10 +101,11 @@ def test_install_success(mocker, mock_cylc_cmd):
     assert "job_src_dir" in content
     assert "job_status_dir" in content
     assert "payload_dir" in content
-    assert "cylc_vip" in content
-    assert "cylc_vr" in content
-    assert "cylc_ping" in content
-    assert "task_pool" in content
+    assert "cylc_vip__" in content
+    assert "cylc_vr__" in content
+    assert "cylc_ping__" in content
+    assert "task_pool__" in content
+    assert "task_clean__" in content
 
     assert cylc_cmd.call_count == 2
 

@@ -1,21 +1,16 @@
-import asyncio
-from typing import Any
 
 from .jobrunner import trigger
 from pydantic import BaseModel
 from .types import JSONDict
 import httpx
 
-
 import logging
 
 logger = logging.getLogger(__name__)
 
-
 class Payload(BaseModel):
-    job_id: str
+    id: str
     data: JSONDict
-
 
 async def get_job(
     client: httpx.AsyncClient,
@@ -28,19 +23,6 @@ async def get_job(
     return Payload.model_validate(r.json())
 
 
-async def _submit_job(
-    payload: Payload,
-    workflow_name: str,
-) -> None:
-    job_id = payload.job_id
-    await asyncio.to_thread(
-        trigger,
-        workflow_name,
-        job_id,
-        payload.data,
-    )
-
-
 async def submit_job(
     client: httpx.AsyncClient,
     jobs_url: str,
@@ -51,14 +33,15 @@ async def submit_job(
     if payload is None:
         return
     try:
-        await _submit_job(payload, workflow_name)
+        job_id = await trigger(workflow_name, payload.data)
     except Exception as e:
         await client.post(
-            f"{status_url}/{payload.job_id}/status",
+            f"{status_url}/{payload.id}",
             json={"status": "submit failed"},
         )
         raise e
+
     await client.post(
-        f"{status_url}/{payload.job_id}/status",
-        json={"status": "submitted"},
+        f"{status_url}/{payload.id}",
+        json={"status": "submitted", "job_id": job_id},
     )

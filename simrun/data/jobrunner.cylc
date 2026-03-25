@@ -50,6 +50,7 @@
 
             if [[ -z "$TASK_POOL" ]]; then
                 echo "$SUBWF_ID completed."
+                TASK_POOL={{task_cmd.clean}}
                 rm -rf *
                 echo "finished" > $STATUS_FILE
                 exit 0

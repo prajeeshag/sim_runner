@@ -10,8 +10,8 @@ def mock_cylc_running(mocker, **kwrgs):
 def mock_hash(mocker, **kwrgs):
     return mocker.patch("simrun.jobrunner.jobrunner.hash", **kwrgs)
 
-
-def test_trigger_fail_main_flow_not_running(mocker):
+@pytest.mark.asyncio
+async def test_trigger_fail_main_flow_not_running(mocker):
     workflow = "workflow1"
     def side_effect(args):
         if args == workflow:
@@ -19,11 +19,12 @@ def test_trigger_fail_main_flow_not_running(mocker):
         return True
     cylc_running = mock_cylc_running(mocker, side_effect=side_effect)
     with pytest.raises(JobRunnerError, match="Workflow not running:"):
-        trigger("workflow1", {})
+        await trigger("workflow1", {})
     cylc_running.assert_called_once_with(workflow)
 
 
-def test_trigger_fail_cylc_ext_trigger_error(mock_cylc_cmd, mocker):
+@pytest.mark.asyncio
+async def test_trigger_fail_cylc_ext_trigger_error(mock_cylc_cmd, mocker):
     mock_cylc_running(mocker, return_value=True)
 
     def side_effect(args):
@@ -38,7 +39,7 @@ def test_trigger_fail_cylc_ext_trigger_error(mock_cylc_cmd, mocker):
     payload_file = get_payload_file(workflow, "id")
 
     with pytest.raises(JobRunnerError, match="cylc command failed: boom"):
-        trigger(workflow, {"x": 3})
+        await trigger(workflow, {"x": 3})
 
     assert not payload_file.exists()
     assert cylc_cmd.call_count == 1
@@ -50,14 +51,15 @@ def test_trigger_fail_cylc_ext_trigger_error(mock_cylc_cmd, mocker):
     ]
 
 
-def test_trigger_success(mock_cylc_cmd, mocker):
+@pytest.mark.asyncio
+async def test_trigger_success(mock_cylc_cmd, mocker):
     mock_cylc_running(mocker, return_value=True)
     mock_hash = mocker.patch("simrun.jobrunner.jobrunner.hash", return_value="id")
     cylc_cmd = mock_cylc_cmd()
     workflow = "workflow1"
     src_dir = get_src_dir(workflow)
     src_dir.mkdir(parents=True)
-    result = trigger(workflow, {"x": 3})
+    result = await trigger(workflow, {"x": 3})
     payload_file = get_payload_file(workflow, "id")
     status_file = get_job_status_file(workflow, "id")
 

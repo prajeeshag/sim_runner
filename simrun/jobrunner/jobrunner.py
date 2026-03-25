@@ -1,4 +1,5 @@
 import enum
+import asyncio
 import hashlib
 import json
 import logging
@@ -68,7 +69,8 @@ def get_task_cmd() -> dict[str, str]:
         "cylc_vip": 'cylc vip -n "$SUBWF_ID" --no-run-name .',
         "cylc_vr": 'cylc vr "$SUBWF_ID"',
         "cylc_ping": 'cylc ping $SUBWF_ID',
-        "task_pool": '$(sqlite3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")'
+        "task_pool": '$(sqlite3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")',
+        "clean": 'cylc clean --yes "$SUBWF_ID"'
     }
 
 def get_job_status_file(workflow_name: str, job_id: str) -> Path:
@@ -160,28 +162,43 @@ def _rm_src(workflow_name: str):
         shutil.rmtree(src_dir)
 
 
-@with_workflow_lock()
-def trigger(workflow_name: str, payload: JSONDict, timeout: int = 30) -> str:
-    if not cylc_ping(workflow_name):
+
+async def trigger(
+    workflow_name: str,
+    payload: JSONDict,
+    timeout: int = 30,
+) -> str:
+    if not await asyncio.to_thread(cylc_ping, workflow_name):
         raise JobRunnerError(f"Workflow not running: {workflow_name}")
 
     payload_dir = get_payload_dir(workflow_name)
-    payload_dir.mkdir(exist_ok=True)
+    await asyncio.to_thread(payload_dir.mkdir, exist_ok=True)
 
     status_dir = get_job_status_dir(workflow_name)
-    status_dir.mkdir(exist_ok=True)
+    await asyncio.to_thread(status_dir.mkdir, exist_ok=True)
 
     payload_str = json_dumps(payload)
     job_id = hash(payload_str)
 
     payload_path = get_payload_file(workflow_name, job_id)
-    write_text(payload_path, payload_str)
+
+    await asyncio.to_thread(write_text, payload_path, payload_str)
 
     try:
-        cylc_ext_trigger(workflow_name, "trigger", job_id)
+        await asyncio.to_thread(
+            cylc_ext_trigger,
+            workflow_name,
+            "trigger",
+            job_id,
+        )
     except Exception as e:
-        payload_path.unlink(missing_ok=True)
+        await asyncio.to_thread(payload_path.unlink, missing_ok=True)
         raise JobRunnerError(f"cylc command failed: {e}") from e
 
-    write_text(get_job_status_file(workflow_name, job_id), "submitted")
+    await asyncio.to_thread(
+        write_text,
+        get_job_status_file(workflow_name, job_id),
+        "submitted",
+    )
+
     return job_id
