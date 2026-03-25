@@ -51,7 +51,7 @@ class CommandResult(TypedDict):
 def mock_bin(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    yield bin_dir  # test runs here
+    return bin_dir  # test runs here
 
 
 class MockBashCommand:
