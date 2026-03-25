@@ -14,6 +14,8 @@
             PAYLOAD_DIR={{payload_dir}}
             JOB_SRC_DIR={{job_src_dir}}
             JOB_STATUS_DIR={{job_status_dir}}
+            SQLITE3={{sqlite3_exe}}
+            CYLC_EXE={{cylc_exe}}
             STATUS_FILE=$JOB_STATUS_DIR/$CYLC_EXT_TRIGGER_ID
             SUBWF_ID=${CYLC_WORKFLOW_ID}_run${CYLC_TASK_CYCLE_POINT}
             PAYLOAD=$PAYLOAD_DIR/${CYLC_EXT_TRIGGER_ID}.json
@@ -36,20 +38,21 @@
             cp $PAYLOAD payload.json
 
             if [[ $CYLC_TASK_SUBMIT_NUMBER -eq 1 ]]; then
-               cylc vip -n "$SUBWF_ID" --no-run-name .
+                $CYLC_EXE vip -n "$SUBWF_ID" --no-run-name .
             else
-               cylc vr --yes "$SUBWF_ID"
+                $CYLC_EXE vr --yes "$SUBWF_ID"
             fi
 
-            while cylc ping $SUBWF_ID; do
+            while $CYLC_EXE ping $SUBWF_ID; do
                 sleep 30
             done
 
-            TASK_POOL=$(sqlite3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")
+
+            TASK_POOL=$($SQLITE3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")
 
             if [[ -z "$TASK_POOL" ]]; then
                 echo "$SUBWF_ID completed."
-                cylc clean --yes "$SUBWF_ID"
+                $CYLC_EXE clean --yes "$SUBWF_ID"
                 rm -rf *
                 echo "finished" > $STATUS_FILE
                 exit 0

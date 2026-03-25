@@ -1,7 +1,11 @@
-import subprocess
 import logging
+import subprocess
+
+from simrun.jobrunner.utils import get_cylc_executable
 
 logger = logging.getLogger(__name__)
+
+CYLC_CMD = get_cylc_executable()
 
 
 def _run_cmd(cmd: list[str]) -> str:
@@ -16,7 +20,7 @@ def _run_cmd(cmd: list[str]) -> str:
 
 
 def _cylc_cmd(cmd: list[str]) -> str:
-    return _run_cmd(["cylc", *cmd])
+    return _run_cmd([CYLC_CMD, *cmd])
 
 
 def cylc_play(workflow_name: str):

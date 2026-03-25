@@ -1,12 +1,12 @@
-import shutil
-import os
 import logging
+import os
+import shutil
 from pathlib import Path
 
 from .types import JobRunnerError
-from jinja2 import Template
 
 logger = logging.getLogger(__name__)
+
 
 def _get_rsync_cmd() -> str:
     env_rsync = os.environ.get("RSYNC_BIN")

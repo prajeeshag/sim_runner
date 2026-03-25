@@ -10,6 +10,11 @@ from jinja2 import Environment, StrictUndefined
 from loguru import logger
 from pydantic import BaseModel
 
+from simrun.jobrunner.utils import (
+    get_cylc_executable,
+    get_sqlite3_executable,
+)
+
 from .cylc import (
     cylc_clean,
     cylc_ext_trigger,
@@ -97,6 +102,8 @@ def _sync_src(workflow_name: str):
         payload_dir=get_payload_dir(workflow_name),
         job_src_dir=get_job_src_dir(workflow_name),
         job_status_dir=get_job_status_dir(workflow_name),
+        cylc_exe=get_cylc_executable(),
+        sqlite3_exe=get_sqlite3_executable(),
     )
     (src_dir / "flow.cylc").write_text(content)
 
