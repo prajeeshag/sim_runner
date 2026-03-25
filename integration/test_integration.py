@@ -117,7 +117,7 @@ async def test_cylc_integration_finished(mocker, bash_command) -> None:
     mock_cylc_cmd = bash_command(
         name="cylc",
         when={
-            "ping test_finished": CommandResult(
+            "ping test_finished_run1": CommandResult(
                 return_code=1,
             )
         },
@@ -155,18 +155,25 @@ async def test_cylc_integration_finished(mocker, bash_command) -> None:
 
 
 @pytest.mark.asyncio
-async def test_cylc_integration_running(mocker) -> None:
+async def test_cylc_integration_running(mocker, bash_command) -> None:
     workflow_name = "test_running"
     force_clean(workflow_name)
-    mocker.patch(
-        "simrun.jobrunner.jobrunner.get_task_cmd",
-        return_value={
-            "cylc_vip": "true",
-            "cylc_vr": "true",
-            "cylc_ping": "true",
-            "task_pool": "",
-            "clean": "true",
+    mock_cylc_cmd = bash_command(
+        name="cylc",
+        when={
+            f"ping {workflow_name}_run1": CommandResult(
+                return_code=0,
+            )
         },
+    )
+    mock_sqlite3_cmd = bash_command(name="sqlite3")
+    mocker.patch(
+        "simrun.jobrunner.jobrunner.get_cylc_executable",
+        return_value=mock_cylc_cmd.path,
+    )
+    mocker.patch(
+        "simrun.jobrunner.jobrunner.get_sqlite3_executable",
+        return_value=mock_sqlite3_cmd.path,
     )
     install(workflow_name)
     job_src_dir = get_job_src_dir(workflow_name)
@@ -183,23 +190,36 @@ async def test_cylc_integration_running(mocker) -> None:
         )
         assert payload_path.exists()
         assert payload_path.read_text() == '{"job_id":"job_id","data":{"id":3}}'
+        assert mock_cylc_cmd.call_count >= 2
+        assert mock_cylc_cmd.all_calls[0:2] == [
+            f"vip -n {workflow_name}_run1 --no-run-name .",
+            f"ping {workflow_name}_run1",
+        ]
+        assert mock_sqlite3_cmd.call_count == 0
     finally:
         force_clean(workflow_name)
 
 
 @pytest.mark.asyncio
-async def test_cylc_integration_failed(mocker) -> None:
+async def test_cylc_integration_failed(mocker, bash_command) -> None:
     workflow_name = "test_failed"
     force_clean(workflow_name)
-    mocker.patch(
-        "simrun.jobrunner.jobrunner.get_task_cmd",
-        return_value={
-            "cylc_vip": "true",
-            "cylc_vr": "true",
-            "cylc_ping": "false",
-            "task_pool": "lsls",
-            "clean": "true",
+    mock_cylc_cmd = bash_command(
+        name="cylc",
+        when={
+            f"ping {workflow_name}_run1": CommandResult(
+                return_code=1,
+            )
         },
+    )
+    mock_sqlite3_cmd = bash_command(name="sqlite3", default=CommandResult(stdout="lsl"))
+    mocker.patch(
+        "simrun.jobrunner.jobrunner.get_cylc_executable",
+        return_value=mock_cylc_cmd.path,
+    )
+    mocker.patch(
+        "simrun.jobrunner.jobrunner.get_sqlite3_executable",
+        return_value=mock_sqlite3_cmd.path,
     )
     install(workflow_name)
     job_src_dir = get_job_src_dir(workflow_name)
@@ -217,23 +237,38 @@ async def test_cylc_integration_failed(mocker) -> None:
         )
         assert payload_path.exists()
         assert payload_path.read_text() == '{"job_id":"job_id","data":{"id":3}}'
+        assert mock_cylc_cmd.call_count == 2
+        assert mock_cylc_cmd.all_calls[0:2] == [
+            f"vip -n {workflow_name}_run1 --no-run-name .",
+            f"ping {workflow_name}_run1",
+        ]
+        assert mock_sqlite3_cmd.call_count == 1
+        assert f"cylc-run/{workflow_name}_run1/log" in mock_sqlite3_cmd.last_call
     finally:
         force_clean(workflow_name)
+        pass
 
 
 @pytest.mark.asyncio
 async def test_cylc_integration_submitted(mocker) -> None:
     workflow_name = "test_submitted"
     force_clean(workflow_name)
-    mocker.patch(
-        "simrun.jobrunner.jobrunner.get_task_cmd",
-        return_value={
-            "cylc_vip": "true",
-            "cylc_vr": "true",
-            "cylc_ping": "true",
-            "task_pool": "lsls",
-            "clean": "true",
+    mock_cylc_cmd = bash_command(
+        name="cylc",
+        when={
+            f"ping {workflow_name}_run1": CommandResult(
+                return_code=0,
+            )
         },
+    )
+    mock_sqlite3_cmd = bash_command(name="sqlite3")
+    mocker.patch(
+        "simrun.jobrunner.jobrunner.get_cylc_executable",
+        return_value=mock_cylc_cmd.path,
+    )
+    mocker.patch(
+        "simrun.jobrunner.jobrunner.get_sqlite3_executable",
+        return_value=mock_sqlite3_cmd.path,
     )
     install(workflow_name)
     job_src_dir = get_job_src_dir(workflow_name)
@@ -256,22 +291,11 @@ async def test_cylc_integration_submitted(mocker) -> None:
 def test_cylc_integration_unknown(mocker) -> None:
     workflow_name = "test_unknown"
     force_clean(workflow_name)
-    mocker.patch(
-        "simrun.jobrunner.jobrunner.get_task_cmd",
-        return_value={
-            "cylc_vip": "true",
-            "cylc_vr": "true",
-            "cylc_ping": "true",
-            "task_pool": "lsls",
-            "clean": "true",
-        },
-    )
     install(workflow_name)
     job_src_dir = get_job_src_dir(workflow_name)
     job_src_dir.mkdir(parents=True, exist_ok=True)
     (job_src_dir / "flow.cylc").write_text("")
     play(workflow_name)
-
     try:
         assert job_state(workflow_name, "some_id") == JobState.UNKNOWN
     finally:
