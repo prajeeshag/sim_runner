@@ -73,16 +73,6 @@ def get_job_status_dir(workflow_name: str) -> Path:
     return get_src_dir(workflow_name) / "job_status"
 
 
-def get_task_cmd() -> dict[str, str]:
-    return {
-        "cylc_vip": 'cylc vip -n "$SUBWF_ID" --no-run-name .',
-        "cylc_vr": 'cylc vr "$SUBWF_ID"',
-        "cylc_ping": "cylc ping $SUBWF_ID",
-        "task_pool": '$(sqlite3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")',
-        "clean": 'cylc clean --yes "$SUBWF_ID"',
-    }
-
-
 def get_job_status_file(workflow_name: str, job_id: str) -> Path:
     return get_job_status_dir(workflow_name) / job_id
 
@@ -107,7 +97,6 @@ def _sync_src(workflow_name: str):
         payload_dir=get_payload_dir(workflow_name),
         job_src_dir=get_job_src_dir(workflow_name),
         job_status_dir=get_job_status_dir(workflow_name),
-        task_cmd=get_task_cmd(),
     )
     (src_dir / "flow.cylc").write_text(content)
 

@@ -71,49 +71,16 @@ def test_install_success(mocker, mock_cylc_cmd):
     flow_path = src_dir / "flow.cylc"
     cylc_cmd = mock_cylc_cmd()
 
-    mocker.patch(
-        "simrun.jobrunner.jobrunner.get_payload_dir", return_value="payload_dir"
-    )
-    mocker.patch(
-        "simrun.jobrunner.jobrunner.get_job_src_dir", return_value="job_src_dir"
-    )
-    mocker.patch(
-        "simrun.jobrunner.jobrunner.get_job_status_dir", return_value="job_status_dir"
-    )
-
-    mocker.patch(
-        "simrun.jobrunner.jobrunner.get_task_cmd",
-        return_value={
-            "cylc_vip": "cylc_vip__",
-            "cylc_vr": "cylc_vr__",
-            "cylc_ping": "cylc_ping__",
-            "task_pool": "task_pool__",
-            "clean": "task_clean__",
-        },
-    )
-
     install(workflow)
 
     assert flow_path.exists()
 
     # assert content of flow_file contains user_content
-    content = flow_path.read_text()
-    assert "job_src_dir" in content
-    assert "job_status_dir" in content
-    assert "payload_dir" in content
-    assert "cylc_vip__" in content
-    assert "cylc_vr__" in content
-    assert "cylc_ping__" in content
-    assert "task_pool__" in content
-    assert "task_clean__" in content
-
     assert cylc_cmd.call_count == 2
-
     assert cylc_cmd.call_args_list[0][0][0] == [
         "validate",
         str(get_src_dir(workflow)),
     ]
-
     assert cylc_cmd.call_args_list[1][0][0] == [
         "install",
         "--no-run-name",

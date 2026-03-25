@@ -14,10 +14,6 @@ def mock_cylc_running(mocker, **kwrgs):
     return mocker.patch("simrun.jobrunner.jobrunner.cylc_ping", **kwrgs)
 
 
-def mock_hash(mocker, **kwrgs):
-    return mocker.patch("simrun.jobrunner.jobrunner.hash", **kwrgs)
-
-
 @pytest.mark.asyncio
 async def test_trigger_fail_main_flow_not_running(mocker):
     workflow = "workflow1"
@@ -29,7 +25,7 @@ async def test_trigger_fail_main_flow_not_running(mocker):
 
     cylc_running = mock_cylc_running(mocker, side_effect=side_effect)
     with pytest.raises(JobRunnerError, match="Workflow not running:"):
-        await trigger("workflow1", {})
+        await trigger("workflow1", JobPayload(job_id="id", data={}))
     cylc_running.assert_called_once_with(workflow)
 
 

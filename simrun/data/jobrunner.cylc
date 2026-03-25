@@ -36,24 +36,20 @@
             cp $PAYLOAD payload.json
 
             if [[ $CYLC_TASK_SUBMIT_NUMBER -eq 1 ]]; then
-               {{task_cmd.cylc_vip}}
-               #cylc vip -n "$SUBWF_ID" --no-run-name .
+               cylc vip -n "$SUBWF_ID" --no-run-name .
             else
-               {{task_cmd.cylc_vr}}
-               #cylc vr "$SUBWF_ID"
+               cylc vr --yes "$SUBWF_ID"
             fi
 
-            #while cylc ping $SUBWF_ID; do
-            while {{task_cmd.cylc_ping}}; do
+            while cylc ping $SUBWF_ID; do
                 sleep 30
             done
 
-            TASK_POOL={{task_cmd.task_pool}}
-            #TASK_POOL=$(sqlite3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")
+            TASK_POOL=$(sqlite3 "${HOME}/cylc-run/${SUBWF_ID}/log/db" "select * from task_pool")
 
             if [[ -z "$TASK_POOL" ]]; then
                 echo "$SUBWF_ID completed."
-                TASK_POOL={{task_cmd.clean}}
+                cylc clean --yes "$SUBWF_ID"
                 rm -rf *
                 echo "finished" > $STATUS_FILE
                 exit 0
