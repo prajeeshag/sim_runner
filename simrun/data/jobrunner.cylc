@@ -28,7 +28,10 @@
         script = """
             set -x
             STATUS_FILE=$JOB_STATUS_DIR/$CYLC_EXT_TRIGGER_ID
+            CYLC_JOB_ID_FILE=$JOB_STATUS_DIR/${CYLC_EXT_TRIGGER_ID}_cylc_job
             echo "running" > $STATUS_FILE
+            echo "$SUBWF_ID" > $CYLC_JOB_ID_FILE
+
             cp -r $JOB_SRC_DIR/* .
             cp $PAYLOAD payload.json
 

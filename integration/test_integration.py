@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 
 from simrun.jobrunner.jobrunner import (
+    JobPayload,
     JobState,
+    get_job_cylc_job_id,
     get_job_src_dir,
     install,
     job_state,
@@ -57,8 +59,8 @@ async def test_cylc_integration_finished(mocker) -> None:
     job_src_dir.mkdir(parents=True, exist_ok=True)
     (job_src_dir / "flow.cylc").write_text("")
     play(workflow_name)
-    payload = {"id": 3}
-    job_id = await trigger(workflow_name, payload)  # ty:ignore[invalid-argument-type]
+    payload = JobPayload(job_id="job_id", data={"id": 3})
+    job_id = await trigger(workflow_name, payload)
     time.sleep(1)
     stop_and_wait(workflow_name)
     try:
@@ -86,8 +88,8 @@ async def test_cylc_integration_running(mocker) -> None:
     job_src_dir.mkdir(parents=True, exist_ok=True)
     (job_src_dir / "flow.cylc").write_text("")
     play(workflow_name)
-    payload = {"id": 3}
-    job_id = await trigger(workflow_name, payload)  # type: ignore
+    payload = JobPayload(job_id="job_id", data={"id": 3})
+    job_id = await trigger(workflow_name, payload)
     await asyncio.sleep(4)
     try:
         assert job_state(workflow_name, job_id) == JobState.RUNNING
@@ -95,7 +97,7 @@ async def test_cylc_integration_running(mocker) -> None:
             Path.home() / "cylc-run" / workflow_name / "work/1/run/payload.json"
         )
         assert payload_path.exists()
-        assert payload_path.read_text() == '{"id":3}'
+        assert payload_path.read_text() == '{"job_id":"job_id","data":{"id":3}}'
     finally:
         force_clean(workflow_name)
 
@@ -119,16 +121,17 @@ async def test_cylc_integration_failed(mocker) -> None:
     job_src_dir.mkdir(parents=True, exist_ok=True)
     (job_src_dir / "flow.cylc").write_text("")
     play(workflow_name)
-    payload = {"id": 3}
-    job_id = await trigger(workflow_name, payload)  # ty:ignore[invalid-argument-type]
+    payload = JobPayload(job_id="job_id", data={"id": 3})
+    job_id = await trigger(workflow_name, payload)
     time.sleep(10)
     try:
         assert job_state(workflow_name, job_id) == JobState.FAILED
+        assert get_job_cylc_job_id(workflow_name, job_id) == f"{workflow_name}_run1"
         payload_path = (
             Path.home() / "cylc-run" / workflow_name / "work/1/run/payload.json"
         )
         assert payload_path.exists()
-        assert payload_path.read_text() == '{"id":3}'
+        assert payload_path.read_text() == '{"job_id":"job_id","data":{"id":3}}'
     finally:
         force_clean(workflow_name)
 
@@ -154,10 +157,10 @@ async def test_cylc_integration_submitted(mocker) -> None:
     play(workflow_name)
 
     for i in range(7):
-        payload = {"id": i}
-        job_id = await trigger(workflow_name, payload)  # ty:ignore[invalid-argument-type]
-    payload = {"id": "test"}
-    job_id = await trigger(workflow_name, payload)  # ty:ignore[invalid-argument-type]
+        payload = JobPayload(job_id=str(i), data={"id": i})
+        job_id = await trigger(workflow_name, payload)
+    payload = JobPayload(job_id="test", data={"id": "test"})
+    job_id = await trigger(workflow_name, payload)
     time.sleep(10)
     try:
         assert job_state(workflow_name, job_id) == JobState.SUBMITTED

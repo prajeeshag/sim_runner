@@ -1,16 +1,11 @@
+import logging
 
-from .jobrunner import trigger
-from pydantic import BaseModel
-from .types import JSONDict
 import httpx
 
-import logging
+from .jobrunner import trigger
 
 logger = logging.getLogger(__name__)
 
-class Payload(BaseModel):
-    id: str
-    data: JSONDict
 
 async def get_job(
     client: httpx.AsyncClient,
