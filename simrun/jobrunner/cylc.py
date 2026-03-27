@@ -1,7 +1,7 @@
 import logging
 import subprocess
 
-from simrun.jobrunner.utils import get_cylc_executable
+from .utils import get_cylc_executable
 
 logger = logging.getLogger(__name__)
 

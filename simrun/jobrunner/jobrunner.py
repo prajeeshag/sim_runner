@@ -10,11 +10,6 @@ from jinja2 import Environment, StrictUndefined
 from loguru import logger
 from pydantic import BaseModel
 
-from simrun.jobrunner.utils import (
-    get_cylc_executable,
-    get_sqlite3_executable,
-)
-
 from .cylc import (
     cylc_clean,
     cylc_ext_trigger,
@@ -26,6 +21,10 @@ from .cylc import (
 )
 from .locking import with_workflow_lock
 from .types import JobRunnerError, JSONDict
+from .utils import (
+    get_cylc_executable,
+    get_sqlite3_executable,
+)
 
 
 class JobPayload(BaseModel):
