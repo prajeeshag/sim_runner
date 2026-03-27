@@ -38,6 +38,7 @@ class JobState(enum.StrEnum):
     FAILED = "failed"
     UNKNOWN = "unknown"
     SUBMITTED = "submitted"
+    WAITING = "waiting"
 
 
 def json_dumps(data: JobPayload) -> str:
@@ -88,7 +89,7 @@ def get_job_cylc_job_id(workflow_name: str, job_id: str) -> str:
 
 
 def get_jobrunner_content() -> str:
-    path = files("simrun.data").joinpath("jobrunner.cylc")
+    path = files("sim_runner.data").joinpath("jobrunner.cylc")
     return path.read_text()
 
 
@@ -173,8 +174,8 @@ def job_state(workflow_name: str, job_id: str) -> JobState:
         return JobState.FAILED
     if status == "running":
         return JobState.RUNNING
-    if status == "submitted":
-        return JobState.SUBMITTED
+    if status == "waiting":
+        return JobState.WAITING
     raise JobRunnerError(f"Unknown status: {status}")
 
 
@@ -231,7 +232,7 @@ async def trigger(
     await asyncio.to_thread(
         write_text,
         get_job_status_file(workflow_name, job_id),
-        "submitted",
+        "waiting",
     )
 
     return job_id

@@ -18,21 +18,21 @@ dependencies = [
     "tortoise-orm[asyncpg]>=1.1.7",
     "pwdlib[argon2]>=0.3.0",
     "python-jose>=3.5.0",
+    "cylc-flow>=8.6.3",
+    "httpx>=0.28.1",
 ]
 
 [tool.uv]
 package = true
 
 [project.scripts]
-sim_runner = "simrun.jobrunner.cli:app"
+#sim_runner = "simrun.jobrunner.cli:app"
 
 [project.optional-dependencies]
 jobrunner = [
     "httpx>=0.28.1",
 ]
-server = [
-    "fastapi[all]>=0.135.0,<0.136.0",
-]
+server = []
 
 
 [tool.pdm.build]
@@ -42,10 +42,11 @@ excludes = ["tests", "examples"]
 source = "scm"
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "examples"]
+asyncio_mode = "auto"
+testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["simrun"]
+source = ["sim_runner"]
 branch = true
 
 [tool.coverage.report]
@@ -56,7 +57,7 @@ skip_covered = true
 lint.extend-select = ["T201"]
 
 [tool.setuptools.package-data]
-simrun = ["simrun/**/*.cylc"]
+sim_runner = ["sim_runner/**/*.cylc"]
 
 [dependency-groups]
 dev = [
