@@ -1,8 +1,7 @@
 import typing as t
 from typing import ClassVar
 
-from pydantic import BaseModel, RootModel
-from pydantic.v1.typing import get_origin
+from pydantic import BaseModel
 
 
 def str2txt(v: str) -> str:
