@@ -2,6 +2,7 @@ import typing as t
 from typing import ClassVar
 
 from pydantic import BaseModel, RootModel
+from pydantic.v1.typing import get_origin
 
 
 def str2txt(v: str) -> str:
@@ -124,6 +125,8 @@ class Namelist(BaseModel):
 
 
 class NamelistFile(BaseModel):
+    strict_nml: ClassVar[bool] = True
+
     def to_nml(self) -> str:
         lines: list[str] = []
         for name, field in self.model_fields.items():
@@ -141,24 +144,36 @@ class NamelistFile(BaseModel):
                         lines.append("/")
                         continue
                     else:
-                        raise ValueError(f"Unsupported type for {name}: {type(item)}")
+                        if self.strict_nml:
+                            raise ValueError(
+                                f"Unsupported type for {name}: {type(item)}"
+                            )
             else:
-                raise ValueError(f"Unsupported type for {name}: {type(value)}")
+                if self.strict_nml:
+                    raise ValueError(f"Unsupported type for {name}: {type(value)}")
+                    lines.append(f"{name} = {value}")
         return "\n".join(lines)
 
-    def __init_subclass__(cls, **kwargs):
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
-        cls.model_rebuild()
+        if not cls.strict_nml:
+            return
         for name, field in cls.model_fields.items():
-            t = get_base_type(field.annotation)
-            if t.get_origin(t) is list:
-                inner = get_base_type(t.get_args(t)[0])
-                if inner is not Namelist:
+            typ = field.annotation
+            if t.get_origin(typ) is list:
+                inner = get_base_type(typ.__args__[0])
+                if not issubclass(inner, Namelist):
                     raise TypeError(
-                        f"{cls.__name__}.{name} must be a Namelist or a list[Namelist]"
+                        f"{cls.__name__}.{name}"
+                        + "must be a subclass of Namelist"
+                        + " or a list of subclass of Namelist"
                     )
+
             else:
-                if t is not Namelist:
+                if not issubclass(typ, Namelist):
                     raise TypeError(
-                        f"{cls.__name__}.{name} must be a Namelist or a list[Namelist]"
+                        f"{cls.__name__}.{name}"
+                        + "must be a subclass of Namelist"
+                        + " or a list of subclass of Namelist"
                     )
