@@ -165,7 +165,7 @@ class NamelistFile(BaseModel):
                 if not issubclass(inner, Namelist):
                     raise TypeError(
                         f"{cls.__name__}.{name}"
-                        + "must be a subclass of Namelist"
+                        + " must be a subclass of Namelist"
                         + " or a list of subclass of Namelist"
                     )
 
@@ -173,6 +173,6 @@ class NamelistFile(BaseModel):
                 if not issubclass(typ, Namelist):
                     raise TypeError(
                         f"{cls.__name__}.{name}"
-                        + "must be a subclass of Namelist"
+                        + " must be a subclass of Namelist"
                         + " or a list of subclass of Namelist"
                     )

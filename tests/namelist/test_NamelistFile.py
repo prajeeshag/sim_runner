@@ -1,6 +1,6 @@
 from typing import ClassVar
 
-import pytest
+import pytest  #
 
 from simrun.jobs.namelist import Int, Namelist, NamelistFile, Str
 
@@ -58,7 +58,10 @@ def test_section_content_strict_false():
 
 
 def test_bad():
-    with pytest.raises(TypeError, match="F.i must be a Namelist or list[Namelist]"):
+    with pytest.raises(
+        TypeError,
+        match="F.i must be a subclass of Namelist or a list of subclass of Namelist",
+    ):
 
         class F(NamelistFile):
             nml: TwoFields
