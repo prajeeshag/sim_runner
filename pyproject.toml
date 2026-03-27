@@ -3,14 +3,13 @@ requires = ["pdm-backend"]
 build-backend = "pdm.backend"
 
 [project]
-name = "simrun"
+name = "sim_runner"
 dynamic = ["version"]
-description = "Simrun Framework"
+description = "Jobrunner of Simrun Framework"
 authors = [{ name = "Prajeesh Ag", email = "prajeeshag@gmail.com" }]
 license = { file = "LICENSE" }
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    "cylc-flow>=8.6.3",
     "loguru>=0.7.3",
     "tenacity>=9.1.2",
     "pydantic>=2.12.5",
@@ -18,7 +17,6 @@ dependencies = [
     "pydantic-settings>=2.13.1",
     "tortoise-orm[asyncpg]>=1.1.7",
     "pwdlib[argon2]>=0.3.0",
-    "fastapi>=0.135.2",
     "python-jose>=3.5.0",
 ]
 
@@ -26,18 +24,16 @@ dependencies = [
 package = true
 
 [project.scripts]
-simrun = "simrun.jobrunner.cli:app"
+sim_runner = "simrun.jobrunner.cli:app"
 
 [project.optional-dependencies]
-server = [
-    "fastapi>=0.135.2",
-    "pwdlib[argon2]>=0.3.0",
-    "tortoise-orm[asyncpg]>=1.1.7",
-]
 jobrunner = [
-    "cylc-flow>=8.6.3",
     "httpx>=0.28.1",
 ]
+server = [
+    "fastapi[all]>=0.135.0,<0.136.0",
+]
+
 
 [tool.pdm.build]
 excludes = ["tests", "examples"]
