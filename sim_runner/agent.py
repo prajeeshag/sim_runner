@@ -15,15 +15,12 @@ _job_state = _retry(job_state)
 class AgentStore:
     def __init__(self, workflow_name):
         self._path = get_src_dir(workflow_name) / ".agent_store"
-        self._default = {"status": "unknown", "reported": "unknown"}
 
     def mark_submitted(self, job_id) -> None:
         with shelve.open(self._path) as db:
-            table = db.get(job_id, self._default)
-            if table != self._default:
+            if job_id in db:
                 raise ValueError(f"Job {job_id} already submitted")
-            table["status"] = "submitted"
-            db[job_id] = table
+            db[job_id] = {"status": "submitted", "reported": "unknown"}
 
     def set_status(self, job_id, status: str) -> None:
         with shelve.open(self._path) as db:
@@ -43,16 +40,6 @@ class AgentStore:
     def is_submitted(self, job_id) -> bool:
         with shelve.open(self._path) as db:
             return job_id in db
-
-    def status(self, job_id) -> str:
-        with shelve.open(self._path) as db:
-            table = db.get(job_id, self._default)
-            return table["status"]
-
-    def reported(self, job_id) -> str:
-        with shelve.open(self._path) as db:
-            table = db.get(job_id, self._default)
-            return table["reported"]
 
     def get_all_ids(self) -> list[str]:
         with shelve.open(self._path) as db:
