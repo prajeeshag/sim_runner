@@ -4,6 +4,7 @@ Integration test: Agent.run() full job lifecycle.
 Runs all three loops concurrently against mocked HTTP endpoints and a mocked
 Cylc backend, then asserts the status progression end-to-end.
 """
+
 import asyncio
 import json
 
@@ -12,7 +13,7 @@ import respx
 from httpx import Response
 
 from sim_runner.agent import Agent
-from sim_runner.jobrunner import JobPayload, JobState, get_src_dir
+from sim_runner.jobrunner import JobState, get_src_dir
 
 WORKFLOW = "wf1"
 JOBS_URL = "http://server/jobs"
